@@ -159,18 +159,20 @@ fi
 if [ "$PROCEED_DOWNLOAD" = true ]; then
   echo ""
   echo "Select the Whisper speech recognition model to download:"
-  echo "  [1] Tiny     (~75 MB)   - Ultra-fast, minimal memory (~1 GB RAM)"
-  echo "  [2] Base     (~145 MB)  - Fast, good general transcription (~1 GB RAM)"
-  echo "  [3] Small    (~460 MB)  - Balanced speed and higher quality (~2 GB RAM)"
-  echo "  [4] Medium   (~1.5 GB)  - High accuracy for multilingual speech (~5 GB RAM)"
-  echo "  [5] Large-v3 (~3.1 GB)  - MAXIMUM ACCURACY (RECOMMENDED)"
-  echo "                          Best word timestamps, punctuation, complex audio (~6 GB RAM)"
-  echo "  [6] Skip download (I will provide a model manually)"
+  echo "  [1] Tiny           (~75 MB)   - Ultra-fast, minimal memory (~1 GB RAM)"
+  echo "  [2] Base           (~145 MB)  - Fast, good general transcription (~1 GB RAM)"
+  echo "  [3] Small          (~460 MB)  - Balanced speed and higher quality (~2 GB RAM)"
+  echo "  [4] Medium         (~1.5 GB)  - High accuracy for multilingual speech (~5 GB RAM)"
+  echo "  [5] Large-v3 Turbo (~1.6 GB)  - FASTEST HIGH ACCURACY (RECOMMENDED FOR EDITORS)"
+  echo "                                 4x faster than Large-v3 with high precision (~4 GB RAM)"
+  echo "  [6] Large-v3       (~3.1 GB)  - MAXIMUM ACCURACY"
+  echo "                                 Best word timestamps, complex audio (~6 GB RAM)"
+  echo "  [7] Skip download (I will provide a model manually)"
   echo ""
-  echo "NOTE: Option [5] (Large-v3, ~3.1 GB) is strongly recommended for professional"
-  echo "      video production to achieve maximum accuracy and punctuation precision."
+  echo "NOTE: Option [5] (Large-v3 Turbo, ~1.6 GB) is strongly recommended for professional"
+  echo "      video editing to achieve high accuracy at 4x the speed of standard Large-v3."
   echo ""
-  read -p "Enter your choice [1-6] (Default: 5 - Large-v3 Recommended): " model_choice
+  read -p "Enter your choice [1-7] (Default: 5 - Large-v3 Turbo Recommended): " model_choice
   model_choice=${model_choice:-5}
 
   case "$model_choice" in
@@ -191,11 +193,15 @@ if [ "$PROCEED_DOWNLOAD" = true ]; then
       MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"
       ;;
     6)
+      MODEL_NAME="ggml-large-v3.bin"
+      MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"
+      ;;
+    7)
       MODEL_NAME=""
       ;;
     *)
-      MODEL_NAME="ggml-large-v3.bin"
-      MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"
+      MODEL_NAME="ggml-large-v3-turbo.bin"
+      MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
       ;;
   esac
 

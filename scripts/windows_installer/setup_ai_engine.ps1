@@ -194,15 +194,16 @@ if ($proceedModel) {
     Write-Host "  [1] Tiny     (~75 MB)   - Ultra-fast, minimal memory (~1 GB RAM)"
     Write-Host "  [2] Base     (~145 MB)  - Fast, good general transcription (~1 GB RAM)"
     Write-Host "  [3] Small    (~460 MB)  - Balanced speed and higher quality (~2 GB RAM)"
-    Write-Host "  [4] Medium   (~1.5 GB)  - High accuracy for multilingual speech (~5 GB RAM)"
-    Write-Host "  [5] Large-v3 (~3.1 GB)  - MAXIMUM ACCURACY (RECOMMENDED)" -ForegroundColor Yellow
-    Write-Host "                          Best word timestamps, punctuation, complex audio (~6 GB RAM)"
-    Write-Host "  [6] Skip download (I will provide a model manually)"
+    Write-Host "  [4] Medium         (~1.5 GB)  - High accuracy for multilingual speech (~5 GB RAM)"
+    Write-Host "  [5] Large-v3 Turbo (~1.6 GB)  - FASTEST HIGH ACCURACY (RECOMMENDED FOR EDITORS)" -ForegroundColor Green
+    Write-Host "                                 4x faster than Large-v3 with high precision (~4 GB RAM)" -ForegroundColor DarkGray
+    Write-Host "  [6] Large-v3       (~3.1 GB)  - MAXIMUM ACCURACY (~6 GB RAM)"
+    Write-Host "  [7] Skip download (I will provide a model manually)"
     Write-Host ""
-    Write-Host "NOTE: Option [5] (Large-v3, ~3.1 GB) is strongly recommended for professional" -ForegroundColor Cyan
-    Write-Host "      video production to achieve maximum accuracy and punctuation precision." -ForegroundColor Cyan
+    Write-Host "NOTE: Option [5] (Large-v3 Turbo, ~1.6 GB) is strongly recommended for professional" -ForegroundColor Cyan
+    Write-Host "      video editing to achieve high accuracy at 4x the speed of standard Large-v3." -ForegroundColor Cyan
     Write-Host ""
-    $choice = Read-Host "Enter your choice [1-6] (Default: 5 - Large-v3 Recommended)"
+    $choice = Read-Host "Enter your choice [1-7] (Default: 5 - Large-v3 Turbo Recommended)"
     if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "5" }
 
     $modelName = $null
@@ -213,7 +214,8 @@ if ($proceedModel) {
         "2" { $modelName = "ggml-base.bin"; $modelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" }
         "3" { $modelName = "ggml-small.bin"; $modelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin" }
         "4" { $modelName = "ggml-medium.bin"; $modelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin" }
-        "5" { $modelName = "ggml-large-v3.bin"; $modelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin" }
+        "5" { $modelName = "ggml-large-v3-turbo.bin"; $modelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin" }
+        "6" { $modelName = "ggml-large-v3.bin"; $modelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin" }
         default { $modelName = $null }
     }
 

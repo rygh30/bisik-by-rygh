@@ -572,8 +572,16 @@ function formatHumanError(err) {
   if (str.includes("tracks") || str.includes("audio track")) {
     return "Unable to access audio tracks on current sequence.";
   }
+  if (str.includes("Target track already contains")) {
+    return "Target track already contains non-caption clips in this time range. Select an empty video track.";
+  }
+  if (str.includes("ExtendScript") || str.includes("EvalScript error") || str.includes("Premiere Pro")) {
+    const firstLine = str.split("\n")[0].trim();
+    return firstLine.length > 85 ? firstLine.slice(0, 82) + "..." : firstLine;
+  }
   if (str.includes("JSON") || str.includes("SyntaxError")) {
-    return "Invalid data format encountered.";
+    const firstLine = str.split("\n")[0].trim();
+    return "Invalid data format encountered: " + (firstLine.length > 60 ? firstLine.slice(0, 57) + "..." : firstLine);
   }
   const firstLine = str.split("\n")[0].trim();
   return firstLine.length > 75 ? firstLine.slice(0, 72) + "..." : firstLine;
@@ -3935,7 +3943,17 @@ btnRender?.addEventListener("click", async () => {
     const minStart = allSegments.length > 0 ? allSegments[0].start : 0;
     const maxEnd = allSegments.length > 0 ? allSegments[allSegments.length - 1].end : 0;
     const precheckRaw = await evalJSX(`bisikPrecheckTarget(${videoTrackIdx}, ${minStart}, ${maxEnd})`);
-    const precheck = JSON.parse(precheckRaw);
+    if (!precheckRaw || precheckRaw === "EvalScript error.") {
+      btnRender.disabled = false;
+      return setStatus("Premiere Pro ExtendScript error saat pre-check track. Pastikan sequence aktif.", "error");
+    }
+    let precheck;
+    try {
+      precheck = JSON.parse(precheckRaw);
+    } catch (parseErr) {
+      btnRender.disabled = false;
+      return setStatus(`Format respons Premiere Pro tidak valid: ${precheckRaw.slice(0, 60)}`, "error");
+    }
     if (precheck.error) {
       btnRender.disabled = false;
       return setStatus(precheck.error, "error");
@@ -3978,7 +3996,15 @@ btnRender?.addEventListener("click", async () => {
         } catch (cleanErr) { }
       }
 
-      const res = JSON.parse(rawRes);
+      if (!rawRes || rawRes === "EvalScript error.") {
+        throw new Error("Premiere Pro ExtendScript error saat injeksi MOGRT. Pastikan timeline terbuka dan tidak terkunci.");
+      }
+      let res;
+      try {
+        res = JSON.parse(rawRes);
+      } catch (jsonErr) {
+        throw new Error(`Respons Premiere Pro tidak valid: ${rawRes.slice(0, 60)}`);
+      }
       if (res.error) {
         throw new Error(res.error);
       }

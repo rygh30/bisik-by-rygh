@@ -57,6 +57,9 @@ if (typeof JSON !== "object") { JSON = {}; }
         JSON.parse = function (text) {
             var cx = /[\u0000\u00ad\u0600-\u0604\u070f\u17b4\u17b5\u200c-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff0-\uffff]/g;
             text = String(text);
+            if (text.charCodeAt(0) === 0xFEFF) {
+                text = text.slice(1);
+            }
             cx.lastIndex = 0;
             if (cx.test(text)) {
                 text = text.replace(cx, function (a) {
@@ -428,122 +431,146 @@ function bisikReadTextFile(p) {
 }
 
 function bisikInsertPayload(payload) {
-    if (!payload || typeof payload !== "object") {
-        return JSON.stringify({ error: "Invalid payload object." });
-    }
-    var mogrtPath = payload.mogrtPath;
-    var segments = payload.segments || payload.chunks || [];
-    var targetVideoTrackIndex = (payload.videoTrackIndex !== undefined && payload.videoTrackIndex !== null) ? parseInt(payload.videoTrackIndex, 10) : 1;
-    if (isNaN(targetVideoTrackIndex) || targetVideoTrackIndex < 0) targetVideoTrackIndex = 1;
+    try {
+        if (!payload || typeof payload !== "object") {
+            return JSON.stringify({ error: "Invalid payload object." });
+        }
+        var mogrtPath = payload.mogrtPath;
+        var segments = payload.segments || payload.chunks || [];
+        var targetVideoTrackIndex = (payload.videoTrackIndex !== undefined && payload.videoTrackIndex !== null) ? parseInt(payload.videoTrackIndex, 10) : 1;
+        if (isNaN(targetVideoTrackIndex) || targetVideoTrackIndex < 0) targetVideoTrackIndex = 1;
 
-    var seq = bisikGetActiveSequence();
-    if (!seq) return JSON.stringify({ error: "Active sequence not found." });
+        var seq = bisikGetActiveSequence();
+        if (!seq) return JSON.stringify({ error: "Active sequence not found." });
 
-    // Safety: ensure target video track is unmuted so captions are immediately visible
-    var targetTrack = (seq.videoTracks && seq.videoTracks[targetVideoTrackIndex]) ? seq.videoTracks[targetVideoTrackIndex] : null;
-    if (targetTrack) {
-        try {
-            if (targetTrack.isMuted && targetTrack.isMuted()) {
-                targetTrack.setMute(0);
-            }
-        } catch (mErr) {}
-    }
-
-    var ticksPerSecond = 254016000000;
-    var ticksPerFrame = 0;
-    if (seq.timebase) {
-        ticksPerFrame = parseFloat(seq.timebase);
-    }
-    if (!ticksPerFrame || isNaN(ticksPerFrame) || ticksPerFrame <= 0) {
-        ticksPerFrame = ticksPerSecond / 25;
-    }
-
-    var metrics = bisikCalculateSequenceMetrics(seq);
-    var insertedCount = 0;
-
-    for (var i = 0; i < segments.length; i++) {
-        var seg = segments[i];
-        var startTicks = bisikQuantizeSecondsToTicks(seg.start, ticksPerFrame);
-        var endTicks = bisikQuantizeSecondsToTicks(seg.end, ticksPerFrame);
-        if (parseFloat(endTicks) <= parseFloat(startTicks)) {
-            endTicks = String(Math.round(parseFloat(startTicks) + ticksPerFrame));
+        // Safety: ensure target video track is unmuted so captions are immediately visible
+        var targetTrack = (seq.videoTracks && seq.videoTracks[targetVideoTrackIndex]) ? seq.videoTracks[targetVideoTrackIndex] : null;
+        if (targetTrack) {
+            try {
+                if (targetTrack.isMuted && targetTrack.isMuted()) {
+                    targetTrack.setMute(0);
+                }
+            } catch (mErr) {}
         }
 
-        var clipMogrt = (seg && seg.mogrtPath) ? seg.mogrtPath : mogrtPath;
-        var newTrackItem = seq.importMGT(clipMogrt, startTicks, targetVideoTrackIndex, 0);
+        var ticksPerSecond = 254016000000;
+        var ticksPerFrame = 0;
+        if (seq.timebase) {
+            ticksPerFrame = parseFloat(seq.timebase);
+        }
+        if (!ticksPerFrame || isNaN(ticksPerFrame) || ticksPerFrame <= 0) {
+            ticksPerFrame = ticksPerSecond / 25;
+        }
 
-        if (newTrackItem) {
-            try { newTrackItem.name = "bisik_" + (newTrackItem.name || "caption"); } catch (e) {}
-            var endTime = new Time();
-            endTime.ticks = endTicks;
-            newTrackItem.end = endTime;
+        var metrics = bisikCalculateSequenceMetrics(seq);
+        var insertedCount = 0;
 
-            // Compute exact target position and scale for current sequence
-            var posMode = seg.posMode || payload.posMode || "bottom";
-            var isDualLine = (typeof seg.isDualLine === "boolean") ? seg.isDualLine : (payload && payload.isDualLine);
-            var coords = bisikCalculateCaptionPosition(metrics, posMode, isDualLine);
-            var userScale = Number(seg.textScale || payload.textScale || 100);
-            var targetScale = Math.round(metrics.baseScale * (userScale / 100));
+        for (var i = 0; i < segments.length; i++) {
+            var seg = segments[i];
+            var startTicks = bisikQuantizeSecondsToTicks(seg.start, ticksPerFrame);
+            var endTicks = bisikQuantizeSecondsToTicks(seg.end, ticksPerFrame);
+            if (parseFloat(endTicks) <= parseFloat(startTicks)) {
+                endTicks = String(Math.round(parseFloat(startTicks) + ticksPerFrame));
+            }
 
-            if (newTrackItem.components) {
-                for (var cIdx = 0; cIdx < newTrackItem.components.numItems; cIdx++) {
-                    var motionComp = newTrackItem.components[cIdx];
-                    var mMatch = motionComp ? (motionComp.matchName || "") : "";
-                    var mDisp = motionComp ? (motionComp.displayName || "") : "";
-                    if (mMatch === "ADBE Motion" || mMatch === "AE.ADBE Motion" || mDisp === "Motion") {
-                        for (var prIdx = 0; prIdx < motionComp.properties.numItems; prIdx++) {
-                            var pr = motionComp.properties[prIdx];
-                            var prMatch = pr ? (pr.matchName || "") : "";
-                            var prDisp = pr ? (pr.displayName || "") : "";
-                            if (prMatch === "ADBE Scale" || prMatch === "AE.ADBE Scale" || prDisp === "Scale") {
-                                try { pr.setValue(targetScale, true); } catch (scErr) {}
-                            } else if (prMatch === "ADBE Position" || prMatch === "AE.ADBE Position" || prDisp === "Position") {
-                                try { pr.setValue(coords, true); } catch (posErr) {}
+            var clipMogrt = (seg && seg.mogrtPath) ? seg.mogrtPath : mogrtPath;
+            var newTrackItem = null;
+            try {
+                newTrackItem = seq.importMGT(clipMogrt, startTicks, targetVideoTrackIndex, 0);
+            } catch (importErr) {
+                return JSON.stringify({ error: "Failed to import MOGRT (" + clipMogrt + "): " + (importErr.message || String(importErr)) });
+            }
+
+            if (newTrackItem) {
+                try { newTrackItem.name = "bisik_" + (newTrackItem.name || "caption"); } catch (e) {}
+                try {
+                    var endTime = new Time();
+                    endTime.ticks = endTicks;
+                    newTrackItem.end = endTime;
+                } catch (timeErr) {}
+
+                // Compute exact target position and scale for current sequence
+                var posMode = seg.posMode || payload.posMode || "bottom";
+                var isDualLine = (typeof seg.isDualLine === "boolean") ? seg.isDualLine : (payload && payload.isDualLine);
+                var coords = bisikCalculateCaptionPosition(metrics, posMode, isDualLine);
+                var userScale = Number(seg.textScale || payload.textScale || 100);
+                var targetScale = Math.round(metrics.baseScale * (userScale / 100));
+
+                if (newTrackItem.components) {
+                    try {
+                        for (var cIdx = 0; cIdx < newTrackItem.components.numItems; cIdx++) {
+                            var motionComp = newTrackItem.components[cIdx];
+                            var mMatch = motionComp ? (motionComp.matchName || "") : "";
+                            var mDisp = motionComp ? (motionComp.displayName || "") : "";
+                            if (mMatch === "ADBE Motion" || mMatch === "AE.ADBE Motion" || mDisp === "Motion") {
+                                for (var prIdx = 0; prIdx < motionComp.properties.numItems; prIdx++) {
+                                    var pr = motionComp.properties[prIdx];
+                                    var prMatch = pr ? (pr.matchName || "") : "";
+                                    var prDisp = pr ? (pr.displayName || "") : "";
+                                    if (prMatch === "ADBE Scale" || prMatch === "AE.ADBE Scale" || prDisp === "Scale") {
+                                        try { pr.setValue(targetScale, true); } catch (scErr) {}
+                                    } else if (prMatch === "ADBE Position" || prMatch === "AE.ADBE Position" || prDisp === "Position") {
+                                        try { pr.setValue(coords, true); } catch (posErr) {}
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-            }
-
-            var components = newTrackItem.getMGTComponent();
-            if (components && components.properties.numItems >= 2) {
-                var textSet = false;
-                var jsonSet = false;
-
-                for (var p = 0; p < components.properties.numItems; p++) {
-                    var prop = components.properties[p];
-                    var dName = prop.displayName || "";
-
-                    if (dName === "CaptionText") {
-                        setMgtValue(prop, seg.text, seg.font || payload.fontName);
-                        textSet = true;
-                    } else if (dName === "WordTimingJSON" || dName.indexOf("Timing") !== -1) {
-                        setMgtValue(prop, seg.wordTimingJson);
-                        jsonSet = true;
-                    }
+                    } catch (motionErr) {}
                 }
 
-                // Fallback if both properties are named "Source Text"
-                if (!textSet) setMgtValue(components.properties[0], seg.text, seg.font || payload.fontName);
-                if (!jsonSet) setMgtValue(components.properties[1], seg.wordTimingJson);
+                try {
+                    var components = newTrackItem.getMGTComponent();
+                    if (components && components.properties.numItems >= 2) {
+                        var textSet = false;
+                        var jsonSet = false;
+
+                        for (var p = 0; p < components.properties.numItems; p++) {
+                            var prop = components.properties[p];
+                            var dName = prop.displayName || "";
+
+                            if (dName === "CaptionText") {
+                                setMgtValue(prop, seg.text, seg.font || payload.fontName);
+                                textSet = true;
+                            } else if (dName === "WordTimingJSON" || dName.indexOf("Timing") !== -1) {
+                                setMgtValue(prop, seg.wordTimingJson);
+                                jsonSet = true;
+                            }
+                        }
+
+                        // Fallback if both properties are named "Source Text"
+                        if (!textSet) setMgtValue(components.properties[0], seg.text, seg.font || payload.fontName);
+                        if (!jsonSet) setMgtValue(components.properties[1], seg.wordTimingJson);
+                    }
+                } catch (mgtErr) {}
+                insertedCount++;
             }
-            insertedCount++;
         }
-    }
 
-    return JSON.stringify({
-        success: true,
-        inserted: insertedCount
-    });
+        return JSON.stringify({
+            success: true,
+            inserted: insertedCount
+        });
+    } catch (globalInsertErr) {
+        return JSON.stringify({
+            error: "ExtendScript Error in bisikInsertPayload: " + (globalInsertErr.message || String(globalInsertErr))
+        });
+    }
 }
 
 function bisikInjectFromFile(payloadPath) {
-    var txt = bisikReadTextFile(payloadPath);
-    if (txt === null) return JSON.stringify({ error: "Cannot read payload file." });
-    var payload;
-    try { payload = JSON.parse(txt); }
-    catch (e) { return JSON.stringify({ error: "Payload JSON is invalid." }); }
-    return bisikInsertPayload(payload);
+    try {
+        var txt = bisikReadTextFile(payloadPath);
+        if (txt === null) return JSON.stringify({ error: "Cannot read payload file: " + payloadPath });
+        if (txt.charCodeAt(0) === 0xFEFF) {
+            txt = txt.slice(1);
+        }
+        var payload;
+        try { payload = JSON.parse(txt); }
+        catch (e) { return JSON.stringify({ error: "Payload JSON is invalid: " + (e.message || String(e)) }); }
+        return bisikInsertPayload(payload);
+    } catch (globalInjectErr) {
+        return JSON.stringify({ error: "ExtendScript Error in bisikInjectFromFile: " + (globalInjectErr.message || String(globalInjectErr)) });
+    }
 }
 
 function insertBisikClips(payloadStr) {
@@ -582,37 +609,41 @@ function bisikRangeHasForeignClip(track, startSec, endSec, ownPrefix) {
 }
 
 function bisikPrecheckTarget(videoTrackIndex, startSecOrAudioTrackIndex, endSecOrAudioMode) {
-    var seq = bisikGetActiveSequence();
-    if (!seq) return JSON.stringify({ error: "No active sequence found. Please open a sequence timeline in Premiere Pro." });
+    try {
+        var seq = bisikGetActiveSequence();
+        if (!seq) return JSON.stringify({ error: "No active sequence found. Please open a sequence timeline in Premiere Pro." });
 
-    var vIdx = parseInt(videoTrackIndex, 10);
-    if (isNaN(vIdx) || vIdx < 0 || vIdx >= seq.videoTracks.numTracks) {
-        return JSON.stringify({ error: "Target video track index is invalid." });
-    }
-
-    // Legacy audio track bounds check support
-    if (typeof endSecOrAudioMode === "string" && endSecOrAudioMode !== "none") {
-        var aIdx = parseInt(startSecOrAudioTrackIndex, 10);
-        if (isNaN(aIdx) || aIdx < 0 || (seq.audioTracks && aIdx >= seq.audioTracks.numTracks)) {
-            return JSON.stringify({ error: "Target audio track index is invalid." });
+        var vIdx = parseInt(videoTrackIndex, 10);
+        if (isNaN(vIdx) || vIdx < 0 || vIdx >= seq.videoTracks.numTracks) {
+            return JSON.stringify({ error: "Target video track index is invalid." });
         }
-    }
 
-    // Real collision check: verify if video track already contains footage in [startSec, endSec]
-    var sSec = parseFloat(startSecOrAudioTrackIndex);
-    var eSec = parseFloat(endSecOrAudioMode);
-    if (!isNaN(sSec) && !isNaN(eSec) && eSec > sSec) {
-        var vTrack = seq.videoTracks[vIdx];
-        if (vTrack && bisikRangeHasForeignClip(vTrack, sSec, eSec, "bisik_")) {
-            return JSON.stringify({
-                valid: false,
-                conflict: true,
-                error: "Target track already contains non-caption clips in this time range. Please select an empty video track to avoid overwriting footage."
-            });
+        // Legacy audio track bounds check support
+        if (typeof endSecOrAudioMode === "string" && endSecOrAudioMode !== "none") {
+            var aIdx = parseInt(startSecOrAudioTrackIndex, 10);
+            if (isNaN(aIdx) || aIdx < 0 || (seq.audioTracks && aIdx >= seq.audioTracks.numTracks)) {
+                return JSON.stringify({ error: "Target audio track index is invalid." });
+            }
         }
-    }
 
-    return JSON.stringify({ valid: true });
+        // Real collision check: verify if video track already contains footage in [startSec, endSec]
+        var sSec = parseFloat(startSecOrAudioTrackIndex);
+        var eSec = parseFloat(endSecOrAudioMode);
+        if (!isNaN(sSec) && !isNaN(eSec) && eSec > sSec) {
+            var vTrack = seq.videoTracks[vIdx];
+            if (vTrack && bisikRangeHasForeignClip(vTrack, sSec, eSec, "bisik_")) {
+                return JSON.stringify({
+                    valid: false,
+                    conflict: true,
+                    error: "Target track already contains non-caption clips in this time range. Please select an empty video track to avoid overwriting footage."
+                });
+            }
+        }
+
+        return JSON.stringify({ valid: true });
+    } catch (precheckErr) {
+        return JSON.stringify({ error: "ExtendScript Error in bisikPrecheckTarget: " + (precheckErr.message || String(precheckErr)) });
+    }
 }
 
 // Backward compatibility alias
