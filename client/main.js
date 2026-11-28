@@ -4,8 +4,62 @@
 const csInterface = typeof CSInterface !== "undefined" ? new CSInterface() : null;
 const fs = require("fs");
 const path = require("path");
-const { spawn, execSync, execFileSync } = require("child_process");
+const { execFileSync } = require("child_process");
 const os = require("os");
+
+const bisikClientRoot = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "lib", "presets.js")))
+  ? __dirname
+  : path.join((csInterface && csInterface.getSystemPath) ? csInterface.getSystemPath(SystemPath.EXTENSION) : process.cwd(), "client");
+
+const {
+  LEGACY_STYLE_MAP,
+  migrateStyleName,
+  normalizePosPreset,
+  SPECTRUM_SWATCHES,
+  BISIK_ANIMATION_STYLES,
+  DEFAULT_PRESETS
+} = require(path.join(bisikClientRoot, "lib", "presets.js"));
+
+const {
+  ADOBE_TICKS_PER_SECOND,
+  MIN_CLIP_DURATION_SEC,
+  formatTime,
+  formatSrtTime,
+  parseSrtTime,
+  secondsToTimecode,
+  timecodeToSeconds,
+  secondsToQuantizedTicks,
+  ticksToSeconds,
+  hexToNormalizedFloatRgb,
+  autoDetectKeyword,
+  readWavDurationSec,
+  mapMasterToTimeline,
+  splitWordAtSpaces,
+  reconstructFullWords,
+  filterFillerWords,
+  validateTranscriptWords,
+  findActiveWordIndex,
+  measureWordInputWidth,
+  buildWordChunks,
+  analyzeTranscriptQC
+} = require(path.join(bisikClientRoot, "lib", "transcript.js"));
+
+const {
+  getExecutableName,
+  getSystemEnvPath,
+  resolveExecutable,
+  getSafeTempRoot,
+  cleanupDirectorySafe,
+  cleanOldTempDirectories,
+  terminateProcess,
+  createJob,
+  cancelJob,
+  buildChildEnv,
+  probeWhisperCapabilities,
+  findAvailableWhisperModel,
+  findAvailableVadModel,
+  runAsyncProcess
+} = require(path.join(bisikClientRoot, "lib", "whisper.js"));
 
 function getUserDataDir() {
   let baseDir = "";
@@ -84,30 +138,7 @@ function readJsonSafe(file, defaultValue = null) {
   return defaultValue;
 }
 
-const LEGACY_STYLE_MAP = {
-  "bisik_Netflix_Cinema.mogrt": "bisik_clean-cut.mogrt",
-  "bisik_Cinema_Subtitle.mogrt": "bisik_clean-cut.mogrt",
-  "bisik_Minimal_Fade.mogrt": "bisik_soft-fade.mogrt",
-  "bisik_Spring_Rise.mogrt": "bisik_spring-rise.mogrt",
-  "bisik_Blur_Pop.mogrt": "bisik_blur-focus.mogrt",
-  "bisik_Karaoke_Pill.mogrt": "bisik_karaoke-fill.mogrt",
-  "bisik_Marker_Highlight.mogrt": "bisik_underline-sweep.mogrt",
-  "bisik_Box_Tape.mogrt": "bisik_highlight-box.mogrt",
-  "bisik_Bento_Card.mogrt": "bisik_box-wipe.mogrt",
-  "bisik_Stomp_Impact.mogrt": "bisik_pop-bounce.mogrt",
-  "bisik_Cyber_Glitch.mogrt": "bisik_soft-glitch.mogrt",
-  "bisik_Archival_Type.mogrt": "bisik_typewriter.mogrt",
-  "bisik_Editorial_Serif.mogrt": "bisik_clean-cut.mogrt",
-  "bisik_Cinema_Broadcast.mogrt": "bisik_clean-cut.mogrt",
-  "bisik_Cut_Accent.mogrt": "bisik_clean-cut.mogrt",
-  "bisik_Neon_Glow.mogrt": "bisik_active-highlight.mogrt"
-};
-
-function migrateStyleName(styleName) {
-  if (!styleName) return "bisik_clean-cut.mogrt";
-  if (LEGACY_STYLE_MAP[styleName]) return LEGACY_STYLE_MAP[styleName];
-  return styleName;
-}
+// Style & preset definitions are loaded from ./lib/presets.js
 
 const getEl = (id) => (typeof document !== "undefined" && document.getElementById ? document.getElementById(id) : null);
 const queryEl = (sel) => (typeof document !== "undefined" && document.querySelector ? document.querySelector(sel) : null);
@@ -179,356 +210,7 @@ if (csInterface && typeof CSInterface !== "undefined") {
   csInterface.addEventListener(CSInterface.THEME_COLOR_CHANGED_EVENT, syncThemeWithHost);
 }
 
-const ADOBE_TICKS_PER_SECOND = 254016000000;
-
-/**
- * Simpler & Symmetrical 4x2 Palette (8 Curated Kinetic + Documentary Colors)
- */
-const SPECTRUM_SWATCHES = [
-  { name: "Lime", fullName: "Acid Lime", hex: "#9dff00", rgb: [0.616, 1.0, 0.0] },
-  { name: "Coral", fullName: "Coral Red", hex: "#ff5252", rgb: [1.0, 0.322, 0.322] },
-  { name: "Gold", fullName: "Bisik Gold", hex: "#ffc400", rgb: [1.0, 0.769, 0.0] },
-  { name: "Cyan", fullName: "Electric Cyan", hex: "#00e5ff", rgb: [0.0, 0.898, 1.0] },
-  { name: "Vox", fullName: "Vox Yellow", hex: "#ffe600", rgb: [1.0, 0.902, 0.0] },
-  { name: "Amber", fullName: "Cinema Amber", hex: "#ff9100", rgb: [1.0, 0.569, 0.0] },
-  { name: "Azure", fullName: "Ice Blue", hex: "#40c4ff", rgb: [0.251, 0.769, 1.0] },
-  { name: "White", fullName: "Pure White", hex: "#ffffff", rgb: [1.0, 1.0, 1.0] }
-];
-
-/**
- * 20 Animation Styles categorized into Calm, Word, Dynamic, and Style
- * Schema-driven presets based on caption-presets.json
- */
-const BISIK_ANIMATION_STYLES = [
-  // 1. CALM (6 Presets)
-  {
-    id: "clean-cut",
-    mogrt: "bisik_clean-cut.mogrt",
-    name: "Clean Cut",
-    title: "Clean Cut",
-    category: "calm",
-    cssClass: "anim-clean-cut",
-    previewHtml: '“I know what we have to do now.”',
-    description: "Tanpa animasi. Muncul dan hilang langsung, gaya caption film.",
-    heavy: false,
-    requiresWordTiming: false,
-    isDefault: true,
-    favorite: true
-  },
-  {
-    id: "soft-fade",
-    mogrt: "bisik_soft-fade.mogrt",
-    name: "Soft Fade",
-    title: "Soft Fade",
-    category: "calm",
-    cssClass: "anim-soft-fade",
-    previewHtml: 'quiet <span class="aw">cinematic</span> voice',
-    description: "Fade in dan fade out halus.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: true
-  },
-  {
-    id: "rise-fade",
-    mogrt: "bisik_rise-fade.mogrt",
-    name: "Rise & Fade",
-    title: "Rise & Fade",
-    category: "calm",
-    cssClass: "anim-rise-fade",
-    previewHtml: 'smooth <span class="aw">rising</span> voice',
-    description: "Naik sedikit sambil fade in.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "blur-focus",
-    mogrt: "bisik_blur-focus.mogrt",
-    name: "Blur Focus",
-    title: "Blur Focus",
-    category: "calm",
-    cssClass: "anim-blur-focus",
-    previewHtml: 'from blur to <span class="aw">sharp</span>',
-    description: "Dari blur ke tajam sambil fade in (Heavy di 4K).",
-    heavy: true,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "slow-drift",
-    mogrt: "bisik_slow-drift.mogrt",
-    name: "Slow Drift",
-    title: "Slow Drift",
-    category: "calm",
-    cssClass: "anim-slow-drift",
-    previewHtml: 'gentle <span class="aw">panoramic</span> scale',
-    description: "Zoom sangat pelan sepanjang durasi caption.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "tracking-settle",
-    mogrt: "bisik_tracking-settle.mogrt",
-    name: "Tracking Settle",
-    title: "Tracking Settle",
-    category: "calm",
-    cssClass: "anim-tracking-settle",
-    previewHtml: 'modern <span class="aw">spaced</span> letters',
-    description: "Jarak antar huruf melebar lalu merapat ke normal.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-
-  // 2. WORD (6 Presets)
-  {
-    id: "word-reveal",
-    mogrt: "bisik_word-reveal.mogrt",
-    name: "Word Reveal",
-    title: "Word Reveal",
-    category: "word",
-    cssClass: "anim-word-reveal",
-    previewHtml: 'words appear <span class="aw">as spoken</span>',
-    description: "Kata muncul satu per satu sesuai ucapan.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "karaoke-fill",
-    mogrt: "bisik_karaoke-fill.mogrt",
-    name: "Karaoke Fill",
-    title: "Karaoke Fill",
-    category: "word",
-    cssClass: "anim-karaoke-fill",
-    previewHtml: 'edit faster in <span class="aw">Premiere</span>',
-    description: "Warna mengisi dari kiri ke kanan mengikuti kata aktif.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "active-highlight",
-    mogrt: "bisik_active-highlight.mogrt",
-    name: "Active Highlight",
-    title: "Active Highlight",
-    category: "word",
-    cssClass: "anim-active-highlight",
-    previewHtml: 'spoken words <span class="aw">stand out</span>',
-    description: "Kata aktif putih penuh, kata lain redup.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "highlight-box",
-    mogrt: "bisik_highlight-box.mogrt",
-    name: "Highlight Box",
-    title: "Highlight Box",
-    category: "word",
-    cssClass: "anim-highlight-box",
-    previewHtml: 'follow the <span class="aw">active</span> box',
-    description: "Kotak berwarna bergeser di belakang kata aktif.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "underline-sweep",
-    mogrt: "bisik_underline-sweep.mogrt",
-    name: "Underline Sweep",
-    title: "Underline Sweep",
-    category: "word",
-    cssClass: "anim-underline-sweep",
-    previewHtml: 'clean <span class="aw">underlined</span> words',
-    description: "Garis bawah menyapu mengikuti kata aktif.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: false
-  },
-  {
-    id: "scale-focus",
-    mogrt: "bisik_scale-focus.mogrt",
-    name: "Scale Focus",
-    title: "Scale Focus",
-    category: "word",
-    cssClass: "anim-scale-focus",
-    previewHtml: 'focus on the <span class="aw">active</span> word',
-    description: "Kata aktif membesar 110%, kata lain redup.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: false
-  },
-
-  // 3. DYNAMIC (6 Presets)
-  {
-    id: "pop-bounce",
-    mogrt: "bisik_pop-bounce.mogrt",
-    name: "Pop Bounce",
-    title: "Pop Bounce",
-    category: "dynamic",
-    cssClass: "anim-pop-bounce",
-    previewHtml: 'high energy <span class="aw">punchy</span> pop',
-    description: "Tiap kata muncul dengan overshoot kecil.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "spring-rise",
-    mogrt: "bisik_spring-rise.mogrt",
-    name: "Spring Rise",
-    title: "Spring Rise",
-    category: "dynamic",
-    cssClass: "anim-spring-rise",
-    previewHtml: 'elastic <span class="aw">spring</span> bounce',
-    description: "Animasi pegas elastis memantul naik secara dinamis.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: true
-  },
-  {
-    id: "typewriter",
-    mogrt: "bisik_typewriter.mogrt",
-    name: "Typewriter",
-    title: "Typewriter",
-    category: "dynamic",
-    cssClass: "anim-typewriter",
-    previewHtml: 'DOCUMENT: <span class="aw">CLASSIFIED|</span>',
-    description: "Huruf muncul berurutan, kursor opsional.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "mask-slide",
-    mogrt: "bisik_mask-slide.mogrt",
-    name: "Mask Slide",
-    title: "Mask Slide",
-    category: "dynamic",
-    cssClass: "anim-mask-slide",
-    previewHtml: 'lines slide <span class="aw">from bottom</span>',
-    description: "Teks terungkap dari bawah lewat mask per baris.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "wave-in",
-    mogrt: "bisik_wave-in.mogrt",
-    name: "Wave In",
-    title: "Wave In",
-    category: "dynamic",
-    cssClass: "anim-wave-in",
-    previewHtml: 'gentle <span class="aw">flowing</span> ripple',
-    description: "Huruf naik-turun ringan seperti gelombang saat masuk.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "soft-glitch",
-    mogrt: "bisik_soft-glitch.mogrt",
-    name: "Soft Glitch",
-    title: "Soft Glitch",
-    category: "dynamic",
-    cssClass: "anim-soft-glitch",
-    previewHtml: 'subtle <span class="aw">RGB split</span> glitch',
-    description: "RGB split singkat di awal, lalu stabil (Heavy di 4K).",
-    heavy: true,
-    requiresWordTiming: false,
-    favorite: false
-  },
-
-  // 4. STYLE (3 Presets)
-  {
-    id: "box-wipe",
-    mogrt: "bisik_box-wipe.mogrt",
-    name: "Box Wipe",
-    title: "Box Wipe",
-    category: "style",
-    cssClass: "anim-box-wipe",
-    previewHtml: '<span class="aw">translucent</span> contrast box',
-    description: "Kotak semi-transparan melebar dulu, lalu teks muncul (Heavy).",
-    heavy: true,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "line-roll",
-    mogrt: "bisik_line-roll.mogrt",
-    name: "Line Roll",
-    title: "Line Roll",
-    category: "style",
-    cssClass: "anim-line-roll",
-    previewHtml: 'seamless <span class="aw">rolling</span> lines',
-    description: "Baris lama naik keluar, baris baru masuk dari bawah.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "keyword-accent",
-    mogrt: "bisik_keyword-accent.mogrt",
-    name: "Keyword Accent",
-    title: "Keyword Accent",
-    category: "style",
-    cssClass: "anim-keyword-accent",
-    previewHtml: 'special words <span class="aw">accented</span>',
-    description: "Angka, nama, atau kata kunci otomatis berwarna aksen.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: false
-  }
-];
-
-const DEFAULT_PRESETS = [
-  {
-    name: "Clean Cut • Natural White",
-    style: "bisik_clean-cut.mogrt",
-    font: "Inter-Medium",
-    wordsPerClip: 4,
-    highlightMode: "off",
-    highlightColor: "#FFD60A",
-    posY: "880",
-    scale: 100,
-    dualLine: false
-  },
-  {
-    name: "Soft Fade • Cerulean",
-    style: "bisik_soft-fade.mogrt",
-    font: "Roboto-Medium",
-    wordsPerClip: 3,
-    highlightMode: "active",
-    highlightColor: "#0070D2",
-    posY: "880",
-    scale: 100,
-    dualLine: false
-  },
-  {
-    name: "Word Reveal • Amber Gold",
-    style: "bisik_word-reveal.mogrt",
-    font: "Inter-Medium",
-    wordsPerClip: 3,
-    highlightMode: "active",
-    highlightColor: "#FFD60A",
-    posY: "880",
-    scale: 100,
-    dualLine: false
-  },
-  {
-    name: "Pop Bounce • Pure Green",
-    style: "bisik_pop-bounce.mogrt",
-    font: "Inter-Medium",
-    wordsPerClip: 4,
-    highlightMode: "both",
-    highlightColor: "#00C828",
-    posY: "880",
-    scale: 100,
-    dualLine: true
-  }
-];
+// Swatches, BISIK_ANIMATION_STYLES, DEFAULT_PRESETS loaded from ./lib/presets.js
 
 const state = {
   words: [],
@@ -538,7 +220,9 @@ const state = {
   boxColorHex: "#F43F5E",
   colorTarget: "box",
   lastActiveIndex: -1,
-  caseMode: 0
+  caseMode: 0,
+  loadedSequenceId: null,
+  loadedSequenceName: null
 };
 
 const statusBar = getEl("statusBar");
@@ -629,227 +313,7 @@ function evalJSX(script, timeoutMs = 30000) {
   });
 }
 
-const MIN_CLIP_DURATION_SEC = 0.83;
-
-function formatTime(sec) {
-  if (isNaN(sec) || sec < 0) return "00:00.0";
-  const tenths = Math.round(Number(sec) * 10);
-  const m = Math.floor(tenths / 600);
-  const s = (tenths % 600) / 10;
-  return `${String(m).padStart(2, "0")}:${s.toFixed(1).padStart(4, "0")}`;
-}
-
-function formatSrtTime(seconds) {
-  const totalMs = Math.max(0, Math.round(Number(seconds) * 1000) || 0);
-  const ms = totalMs % 1000;
-  const totalSec = Math.floor(totalMs / 1000);
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  const p = (n, l = 2) => String(n).padStart(l, "0");
-  return `${p(h)}:${p(m)}:${p(s)},${p(ms, 3)}`;
-}
-
-function parseSrtTime(timeStr) {
-  const parts = timeStr.trim().replace(",", ".").split(":");
-  if (parts.length !== 3) return 0;
-  return parseFloat(parts[0]) * 3600 + parseFloat(parts[1]) * 60 + parseFloat(parts[2]);
-}
-
-function secondsToTimecode(seconds, fps = 25) {
-  const safeSec = Math.max(0, Number(seconds) || 0);
-  const nominalFps = Math.max(1, Math.round(fps));
-  const totalFrames = Math.round(safeSec * nominalFps);
-
-  const frames = totalFrames % nominalFps;
-  const totalSeconds = Math.floor(totalFrames / nominalFps);
-  const secs = totalSeconds % 60;
-  const totalMinutes = Math.floor(totalSeconds / 60);
-  const mins = totalMinutes % 60;
-  const hours = Math.floor(totalMinutes / 60);
-
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${pad(hours)}:${pad(mins)}:${pad(secs)}:${pad(frames)}`;
-}
-
-function timecodeToSeconds(tcString, fps = 25) {
-  if (typeof tcString !== "string") return 0;
-  const parts = tcString.trim().split(":").map((n) => parseInt(n, 10) || 0);
-  if (parts.length !== 4) return 0;
-  const [hh, mm, ss, ff] = parts;
-  const nominalFps = Math.max(1, Math.round(fps));
-  return Number((hh * 3600 + mm * 60 + ss + ff / nominalFps).toFixed(4));
-}
-
-function secondsToQuantizedTicks(seconds, fpsOrTicksPerFrame = 25) {
-  const sec = Math.max(0, Number(seconds) || 0);
-  let ticksPerFrame;
-  if (fpsOrTicksPerFrame > 1000) {
-    ticksPerFrame = fpsOrTicksPerFrame;
-  } else {
-    const fps = Math.max(1, Number(fpsOrTicksPerFrame) || 25);
-    ticksPerFrame = Math.round(ADOBE_TICKS_PER_SECOND / fps);
-  }
-  const rawTicks = sec * ADOBE_TICKS_PER_SECOND;
-  const frameIndex = Math.round(rawTicks / ticksPerFrame);
-  return String(Math.round(frameIndex * ticksPerFrame));
-}
-
-function ticksToSeconds(ticksValue) {
-  const ticks = Number(ticksValue) || 0;
-  return Number((ticks / ADOBE_TICKS_PER_SECOND).toFixed(6));
-}
-
-// Convert #HEX to Normalized Float Array [r, g, b] (0.0 to 1.0) for After Effects Expressions
-function hexToNormalizedFloatRgb(hex) {
-  const clean = (hex || "#FFC400").replace("#", "");
-  const num = parseInt(clean, 16);
-  const r = Number((((num >> 16) & 255) / 255).toFixed(3));
-  const g = Number((((num >> 8) & 255) / 255).toFixed(3));
-  const b = Number(((num & 255) / 255).toFixed(3));
-  return [r, g, b];
-}
-
-function autoDetectKeyword(word) {
-  const clean = word.toLowerCase().replace(/[^a-z0-9%$Rp]/gi, "");
-  if (!clean) return false;
-  return /[0-9%$]/.test(clean) || clean.startsWith("rp");
-}
-
-function readWavDurationSec(filePath) {
-  try {
-    const fd = fs.openSync(filePath, "r");
-    const header = Buffer.alloc(12);
-    fs.readSync(fd, header, 0, 12, 0);
-
-    if (header.toString("ascii", 0, 4) !== "RIFF" || header.toString("ascii", 8, 12) !== "WAVE") {
-      fs.closeSync(fd);
-      const st = fs.statSync(filePath);
-      return Math.max(0.01, (st.size - 44) / 32000);
-    }
-
-    let byteRate = 32000;
-    let dataSize = 0;
-    let offset = 12;
-    const chunkHeader = Buffer.alloc(8);
-    const fileStat = fs.statSync(filePath);
-
-    while (offset + 8 <= fileStat.size) {
-      fs.readSync(fd, chunkHeader, 0, 8, offset);
-      const chunkId = chunkHeader.toString("ascii", 0, 4);
-      const chunkSize = chunkHeader.readUInt32LE(4);
-
-      if (chunkId === "fmt ") {
-        const fmtBuf = Buffer.alloc(16);
-        fs.readSync(fd, fmtBuf, 0, Math.min(16, chunkSize), offset + 8);
-        const channels = fmtBuf.readUInt16LE(2);
-        const sampleRate = fmtBuf.readUInt32LE(4);
-        byteRate = fmtBuf.readUInt32LE(8);
-        if (!byteRate || byteRate === 0) {
-          const bitsPerSample = fmtBuf.length >= 16 ? fmtBuf.readUInt16LE(14) : 16;
-          byteRate = sampleRate * channels * (bitsPerSample / 8);
-        }
-      } else if (chunkId === "data") {
-        dataSize = chunkSize;
-        break;
-      }
-
-      const paddedSize = chunkSize + (chunkSize % 2);
-      offset += 8 + paddedSize;
-    }
-
-    fs.closeSync(fd);
-
-    if (dataSize > 0 && byteRate > 0) {
-      return Number((dataSize / byteRate).toFixed(6));
-    }
-    return Math.max(0.01, (fileStat.size - 44) / Math.max(1, byteRate));
-  } catch (err) {
-    try {
-      const st = fs.statSync(filePath);
-      return Math.max(0.01, (st.size - 44) / 32000);
-    } catch (e) {
-      return 0.05;
-    }
-  }
-}
-
-function mapMasterToTimeline(zones, startSec, endSec) {
-  if (!Array.isArray(zones) || zones.length === 0) return null;
-  const mid = (startSec + endSec) / 2;
-  const z = zones.find((zz) => mid >= zz.masterStart && mid < zz.masterEnd);
-  if (!z || z.kind === "silence") return null; // drop hallucinated words
-
-  const ratio = Number(z.speedRatio) || 1.0;
-  const map = (t) => z.timelineStart + (t - z.masterStart) / ratio;
-  const s = map(startSec);
-  const e = Math.min(map(endSec), z.timelineEnd);
-  return {
-    start: Number(s.toFixed(3)),
-    end: Number(Math.max(e, s).toFixed(3))
-  };
-}
-
-function splitWordAtSpaces(wordObj) {
-  if (!wordObj || !wordObj.text) return [wordObj];
-  const parts = wordObj.text.trim().split(/\s+/).filter(Boolean);
-  if (parts.length <= 1) return [wordObj];
-
-  const totalChars = parts.reduce((sum, p) => sum + p.length, 0);
-  const totalDur = Math.max(0.05, wordObj.end - wordObj.start);
-  const result = [];
-  let curStart = wordObj.start;
-
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    const frac = totalChars > 0 ? (part.length / totalChars) : (1 / parts.length);
-    const dur = totalDur * frac;
-    const curEnd = (i === parts.length - 1) ? wordObj.end : (curStart + dur);
-    result.push({
-      text: part,
-      start: Number(curStart.toFixed(3)),
-      end: Number(Math.max(curEnd, curStart + 0.05).toFixed(3)),
-      isKeyword: autoDetectKeyword(part),
-      forceBreak: (i === parts.length - 1) ? (wordObj.forceBreak || /[.?!]$/.test(part)) : false
-    });
-    curStart = curEnd;
-  }
-  return result;
-}
-
-function reconstructFullWords(tokens) {
-  const words = [];
-  let cur = null;
-
-  for (const t of tokens) {
-    const rawText = t.text || "";
-    const trimmed = rawText.trim();
-    if (!trimmed || /^(\[.*\]|\(.*\))$/.test(trimmed)) {
-      if (cur) {
-        words.push(cur);
-        cur = null;
-      }
-      continue;
-    }
-
-    const startsWithSpace = /^\s/.test(rawText);
-    const isPunctOnly = /^[.,!?:;\-\–\—"'«»“”‘’…]+$/.test(trimmed);
-
-    if (!cur || (startsWithSpace && !isPunctOnly)) {
-      if (cur) words.push(cur);
-      cur = {
-        text: trimmed,
-        from: t.offsets.from,
-        to: t.offsets.to
-      };
-    } else {
-      cur.text += trimmed;
-      cur.to = Math.max(cur.to, t.offsets.to);
-    }
-  }
-  if (cur) words.push(cur);
-  return words;
-}
+// Timecode, WAV, hexToNormalizedFloatRgb, and token helpers loaded from ./lib/transcript.js
 
 // ============================================================================
 // 1. RENDER SYMMETRICAL 4x2 SWATCHES & DUAL COLOR CONTROLS
@@ -1554,6 +1018,7 @@ function renderStylePreviewGallery() {
         e.stopPropagation();
         styleObj.favorite = !styleObj.favorite;
         renderStylePreviewGallery();
+        saveAppSettings();
       });
     }
 
@@ -1565,6 +1030,18 @@ function renderStylePreviewGallery() {
     el.style.transform = `scale(${curScale / 100})`;
     el.style.transformOrigin = "center center";
   });
+}
+
+function syncSelectedStyleUI() {
+  const styleSelectEl = getEl("styleSelect");
+  const badge = getEl("activeStyleBadge");
+  if (styleSelectEl && badge) {
+    const match = BISIK_ANIMATION_STYLES.find((s) => s.mogrt === styleSelectEl.value);
+    if (match) {
+      badge.textContent = `${match.title} (${match.name})`;
+    }
+  }
+  renderStylePreviewGallery();
 }
 
 function initGalleryAndFilterListeners() {
@@ -1583,12 +1060,7 @@ function initGalleryAndFilterListeners() {
   const styleSelectEl = getEl("styleSelect");
   if (styleSelectEl) {
     styleSelectEl.addEventListener("change", () => {
-      const match = BISIK_ANIMATION_STYLES.find((s) => s.mogrt === styleSelectEl.value);
-      const badge = getEl("activeStyleBadge");
-      if (match && badge) {
-        badge.textContent = `${match.title} (${match.name})`;
-      }
-      renderStylePreviewGallery();
+      syncSelectedStyleUI();
       saveAppSettings();
     });
   }
@@ -1687,9 +1159,10 @@ function applyPreset(idx) {
   if (modeSel) modeSel.value = p.highlightMode;
   state.selectedHex = p.highlightColor || "#FFC400";
   if (activeHexLabel) activeHexLabel.textContent = state.selectedHex;
-  if (posSel) posSel.value = p.posY;
+  if (posSel) posSel.value = normalizePosPreset(p.posY);
   syncTextScale(p.scale || 100);
   if (dualCheck) dualCheck.checked = Boolean(p.dualLine);
+  syncSelectedStyleUI();
   renderColorPalette();
   saveAppSettings();
   setStatus(`Preset applied: ${p.name}`, "info");
@@ -2082,6 +1555,7 @@ function saveAppSettings() {
   const settings = {
     lang: getEl("langSelect")?.value || "id",
     style: getEl("styleSelect")?.value,
+    favorites: BISIK_ANIMATION_STYLES.filter((s) => s.favorite).map((s) => s.id),
     font: getEl("fontSelect")?.value,
     recentFonts: recentFonts,
     fontColor: state.fontColorHex || "#FFFFFF",
@@ -2090,7 +1564,7 @@ function saveAppSettings() {
     highlightColor: state.selectedHex,
     boxColor: state.boxColorHex || "#F43F5E",
     colorTarget: state.colorTarget || "box",
-    posY: getEl("posPreset")?.value,
+    posY: normalizePosPreset(getEl("posPreset")?.value),
     scale: getEl("textScale")?.value,
     dualLine: getEl("chkDualLine") ? getEl("chkDualLine").checked : false
   };
@@ -2115,9 +1589,16 @@ function loadAppSettings() {
         }).slice(0, MAX_RECENT_FONTS);
         updateRecentFontsGroup();
       }
+      if (Array.isArray(s.favorites)) {
+        const favSet = new Set(s.favorites);
+        BISIK_ANIMATION_STYLES.forEach((item) => {
+          item.favorite = favSet.has(item.id);
+        });
+      }
       if (s.style) s.style = migrateStyleName(s.style);
       if (s.lang && getEl("langSelect")) getEl("langSelect").value = s.lang;
       if (s.style && getEl("styleSelect")) getEl("styleSelect").value = s.style;
+      syncSelectedStyleUI();
       if (s.font && getEl("fontSelect")) {
         let fVal = s.font;
         if (fVal === "PlayfairDisplay-Bold") fVal = "Georgia-Bold";
@@ -2155,7 +1636,7 @@ function loadAppSettings() {
         state.colorTarget = s.colorTarget;
       }
       renderColorPalette();
-      if (s.posY && getEl("posPreset")) getEl("posPreset").value = s.posY;
+      if (s.posY && getEl("posPreset")) getEl("posPreset").value = normalizePosPreset(s.posY);
       if (s.scale) syncTextScale(s.scale); else syncTextScale(100);
       if (typeof s.dualLine === "boolean" && getEl("chkDualLine")) {
         getEl("chkDualLine").checked = s.dualLine;
@@ -2171,18 +1652,35 @@ function loadAppSettings() {
 // ============================================================================
 async function loadTracks(opts = {}) {
   const applyDefaults = opts.applyDefaults === true;
+  const quiet = opts.quiet === true;
   const prevAudio = audioSelect ? audioSelect.value : null;
   const prevVideo = videoSelect ? videoSelect.value : null;
+  const prevSeqId = state.loadedSequenceId;
+  const prevVideoCount = videoSelect ? videoSelect.options.length : 0;
 
   const raw = await evalJSX("getSequenceTracksInfo()");
   try {
     const data = JSON.parse(raw);
     if (data.error) {
+      state.loadedSequenceId = null;
+      state.loadedSequenceName = null;
       if (audioSelect && audioSelect.options.length === 0) {
         audioSelect.innerHTML = '<option value="" disabled selected>No active sequence (select timeline & click Refresh)</option>';
       }
+      if (videoSelect && videoSelect.options.length === 0) {
+        videoSelect.innerHTML = '<option value="" disabled selected>No active sequence</option>';
+      }
       return setStatus(data.error, "error");
     }
+
+    const curSeqId = data.sequenceId || "";
+    const curSeqName = data.sequenceName || "";
+    const sequenceChanged = Boolean(
+      (prevSeqId && curSeqId && prevSeqId !== curSeqId) ||
+      (state.loadedSequenceName && curSeqName && state.loadedSequenceName !== curSeqName)
+    );
+    state.loadedSequenceId = curSeqId;
+    state.loadedSequenceName = curSeqName;
 
     // Smart dialogue track score ranking
     let bestAudioIdx = 0;
@@ -2210,7 +1708,7 @@ async function loadTracks(opts = {}) {
       }
     });
 
-    const targetAudioVal = (!applyDefaults && prevAudio !== null && data.audioTracks.some((t) => String(t.index) === String(prevAudio)))
+    const targetAudioVal = (!applyDefaults && !sequenceChanged && prevAudio !== null && prevAudio !== "" && data.audioTracks.some((t) => String(t.index) === String(prevAudio)))
       ? prevAudio
       : String(bestAudioIdx);
 
@@ -2235,7 +1733,10 @@ async function loadTracks(opts = {}) {
       safeDefaultVideoIdx = data.videoTracks[data.videoTracks.length - 1].index;
     }
 
-    const targetVideoVal = (!applyDefaults && prevVideo !== null && data.videoTracks.some((v) => String(v.index) === String(prevVideo)))
+    const trackAdded = !sequenceChanged && prevVideoCount > 0 && data.videoTracks.length > prevVideoCount;
+    const prevVideoObj = data.videoTracks.find((v) => String(v.index) === String(prevVideo));
+    const prevVideoOccupied = Boolean(prevVideoObj && prevVideoObj.clipCount > 0);
+    const targetVideoVal = (!applyDefaults && !sequenceChanged && !(trackAdded && prevVideoOccupied) && prevVideo !== null && prevVideo !== "" && prevVideoObj)
       ? prevVideo
       : String(safeDefaultVideoIdx);
 
@@ -2253,9 +1754,11 @@ async function loadTracks(opts = {}) {
     if (opts && opts.applyDefaults) {
       loadAppSettings();
     }
-    const resInfo = data.profile ? ` • ${data.profile}` : "";
-    const scaleInfo = (data.scalePercent && data.scalePercent !== 100) ? ` (${data.scalePercent}% scale)` : "";
-    setStatus(`Sequence "${data.sequenceName}"${resInfo}${scaleInfo} connected.`, "success");
+    if (!quiet || sequenceChanged) {
+      const resInfo = data.profile ? ` • ${data.profile}` : "";
+      const scaleInfo = (data.scalePercent && data.scalePercent !== 100) ? ` (${data.scalePercent}% scale)` : "";
+      setStatus(`Sequence "${data.sequenceName}"${resInfo}${scaleInfo} connected.`, "success");
+    }
   } catch (e) {
     setStatus("Unable to read sequence tracks.", "error");
   }
@@ -2294,13 +1797,47 @@ getEl("btnRefresh")?.addEventListener("dblclick", () => {
   if (typeof window !== "undefined") window.location.reload();
 });
 
+let isSyncingTracks = false;
+async function syncTracksIfSequenceChanged(opts = {}) {
+  if (isSyncingTracks) return false;
+  isSyncingTracks = true;
+  try {
+    const curSeqRaw = await evalJSX("bisikGetActiveSequenceId()");
+    const curSeq = JSON.parse(curSeqRaw || "{}");
+    const curSeqId = curSeq.sequenceId || "";
+    const curSeqName = curSeq.sequenceName || "";
+    const seqChanged = (curSeqId && state.loadedSequenceId)
+      ? (curSeqId !== state.loadedSequenceId)
+      : Boolean(curSeqName && state.loadedSequenceName && curSeqName !== state.loadedSequenceName);
+    const vCountChanged = typeof curSeq.videoTrackCount === "number" && videoSelect &&
+                          curSeq.videoTrackCount !== videoSelect.options.length;
+    const aCountChanged = typeof curSeq.audioTrackCount === "number" && audioSelect &&
+                          curSeq.audioTrackCount !== audioSelect.options.length;
+    const missingTracks = !videoSelect || videoSelect.options.length === 0 || videoSelect.value === "" ||
+                          !audioSelect || audioSelect.options.length === 0 || audioSelect.value === "";
+    if (seqChanged || vCountChanged || aCountChanged || missingTracks) {
+      await loadTracks({ applyDefaults: false, quiet: opts.quiet === true });
+      return true;
+    }
+  } catch (_) {}
+  finally {
+    isSyncingTracks = false;
+  }
+  return false;
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("focus", () => {
-    if (audioSelect && (audioSelect.options.length === 0 || audioSelect.value === "")) {
-      loadTracks({ applyDefaults: false });
-    }
+    syncTracksIfSequenceChanged({ quiet: true });
   });
 }
+
+videoSelect?.addEventListener("mouseenter", () => {
+  syncTracksIfSequenceChanged({ quiet: true });
+});
+audioSelect?.addEventListener("mouseenter", () => {
+  syncTracksIfSequenceChanged({ quiet: true });
+});
 
 // ============================================================================
 // TRANSCRIPT HISTORY STACK (UNDO / REDO)
@@ -2372,25 +1909,7 @@ if (typeof window !== "undefined") {
 // ============================================================================
 // 4. INTERACTIVE TRANSCRIPT EDITOR
 // ============================================================================
-let textMeasureCanvas = null;
-function measureWordInputWidth(text) {
-  const str = String(text || "");
-  const baseSafe = Math.max(38, Math.ceil(str.length * 10) + 26);
-  if (typeof document === "undefined") {
-    return baseSafe;
-  }
-  if (!textMeasureCanvas) {
-    textMeasureCanvas = document.createElement("canvas");
-  }
-  const ctx = textMeasureCanvas.getContext("2d");
-  if (ctx) {
-    ctx.font = "600 13px adobe-clean, 'Adobe Clean', 'Source Sans 3', -apple-system, BlinkMacSystemFont, sans-serif";
-    const textWidth = ctx.measureText(str).width;
-    // Provide generous breathing room (+ 28px) so no letter is ever clipped at the end of the input
-    return Math.max(baseSafe, Math.ceil(textWidth) + 28);
-  }
-  return baseSafe;
-}
+// measureWordInputWidth loaded from ./lib/transcript.js
 
 function renderWordEditor() {
   wordGrid.innerHTML = "";
@@ -2431,7 +1950,7 @@ function renderWordEditor() {
     return;
   }
 
-  const { totalIssues, wordWarnings } = analyzeTranscriptQC();
+  const { totalIssues, wordWarnings } = analyzeTranscriptQC(state.words);
 
   if (qcBadge) {
     qcBadge.style.display = "inline-flex";
@@ -2583,46 +2102,7 @@ function renderWordEditor() {
   btnRender.disabled = false;
 }
 
-function filterFillerWords(words) {
-  if (!Array.isArray(words) || words.length === 0) return [];
-
-  const fillers = new Set([
-    // English & international fillers
-    "um", "umm", "ummm", "uh", "uhh", "uhhh", "er", "erm", "ah", "ahh", "ahhh",
-    "oh", "ohh", "hm", "hmm", "hmmm", "ha", "haa", "haah", "huh", "mhm",
-    // Indonesian fillers & hesitations
-    "em", "emm", "emmm", "ehm", "eh", "ehh", "ehhh", "eee", "ee", "anu", "nganu"
-  ]);
-
-  const isBracketNoise = (str) => /^(\[.*\]|\(.*\))$/.test((str || "").trim());
-  const normalize = (str) => (str || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-
-  const filtered = [];
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
-    const norm = normalize(w.text);
-
-    // 1. Check if word is a recognized filler sound
-    if (fillers.has(norm)) continue;
-
-    // 2. Check if word is bracketed noise like [Musik], [Tawa], etc.
-    if (isBracketNoise(w.text)) continue;
-
-    // 3. Check for consecutive identical stutter words within 0.65s
-    if (filtered.length > 0) {
-      const prev = filtered[filtered.length - 1];
-      const prevNorm = normalize(prev.text);
-      if (norm && norm === prevNorm && Math.abs(w.start - prev.end) < 0.65) {
-        // Skip duplicate stutter
-        continue;
-      }
-    }
-
-    filtered.push(w);
-  }
-
-  return filtered;
-}
+// filterFillerWords loaded from ./lib/transcript.js
 
 getEl("btnCleanFillers")?.addEventListener("click", () => {
   if (state.words.length === 0) {
@@ -2702,194 +2182,7 @@ getEl("btnCapitalize")?.addEventListener("click", () => {
 // ============================================================================
 // 5. CHUNKER, SRT & JSON I/O
 // ============================================================================
-function buildWordChunks(customWords, customOptions = {}) {
-  const sourceWords = customWords || (state && state.words) || [];
-  
-  // 1. Pre-flatten any multi-word entry containing whitespace.
-  // Guarantees discrete individual words even if full segments or multi-word SRT entries are loaded.
-  const validWords = [];
-  for (let idx = 0; idx < sourceWords.length; idx++) {
-    const w = sourceWords[idx];
-    if (!w || !w.text || !w.text.trim()) continue;
-    const trimmed = w.text.trim();
-    if (/\s+/.test(trimmed)) {
-      const parts = splitWordAtSpaces(w);
-      validWords.push(...parts);
-    } else {
-      validWords.push(w);
-    }
-  }
-
-  // 2. Identify style: clean-cut (Cinema / Documentary) vs Animated Kinetic
-  const styleId = customOptions.style !== undefined
-    ? String(customOptions.style)
-    : ((typeof document !== "undefined" && getEl("styleSelect"))
-      ? getEl("styleSelect").value
-      : "");
-  const isCleanCut = styleId.includes("clean-cut");
-
-  // 3. User Two-Line toggle
-  const userDualLine = customOptions.isDualLine !== undefined
-    ? customOptions.isDualLine
-    : ((typeof document !== "undefined" && getEl("chkDualLine"))
-      ? getEl("chkDualLine").checked
-      : false);
-
-  // 4. Maximum CPL: standard 34 characters per line for safe margins (unifies chunker, QC, and AE MOGRT expression)
-  const maxCpl = customOptions.maxCpl || 34;
-
-  // 5. Dynamic wordsMax & maxDuration:
-  // - Clean Cut: Cinema sentence phrases (8-12 words, up to 5.0s, bounded strictly by max 2 lines / 68 chars)
-  // - Animated styles: Natural sentence clause (3-6 words, up to 3.2s) so words aren't too short,
-  //   while strictly bounded by maxCpl so inserted text NEVER exceeds the video frame!
-  const uiWords = (typeof document !== "undefined" && getEl("wordsPerClip"))
-    ? parseInt(getEl("wordsPerClip").value, 10) || 0
-    : 0;
-
-  let wordsMax;
-  if (customOptions.wordsMax !== undefined) {
-    wordsMax = customOptions.wordsMax;
-  } else if (isCleanCut) {
-    wordsMax = (uiWords && uiWords !== 5) ? uiWords : 12;
-  } else if (uiWords > 0) {
-    wordsMax = uiWords;
-  } else {
-    wordsMax = 5;
-  }
-
-  const maxDuration = customOptions.maxDuration || (isCleanCut ? 5.0 : 3.2);
-
-  function formatWordsLine(wList) {
-    return wList.map((w) => (w.text ? w.text.trim() : "")).join(" ");
-  }
-
-  function splitIntoTwoBalancedLines(wList) {
-    if (wList.length <= 1) return [wList];
-    let bestIndex = 1;
-    let minScore = Infinity;
-    for (let k = 1; k < wList.length; k++) {
-      const line1 = formatWordsLine(wList.slice(0, k));
-      const line2 = formatWordsLine(wList.slice(k));
-      let penalty = 0;
-      if (line1.length > maxCpl) penalty += (line1.length - maxCpl) * 50;
-      if (line2.length > maxCpl) penalty += (line2.length - maxCpl) * 50;
-      const endsWithComma = /[,;:]$/.test(wList[k - 1].text);
-      if (endsWithComma) penalty -= 15;
-      const score = Math.abs(line1.length - line2.length) + penalty;
-      if (score < minScore) {
-        minScore = score;
-        bestIndex = k;
-      }
-    }
-    return [wList.slice(0, bestIndex), wList.slice(bestIndex)];
-  }
-
-  function pushChunk(chunkWords) {
-    if (!chunkWords || chunkWords.length === 0) return;
-    const fullText = formatWordsLine(chunkWords);
-    // In clean-cut (if phrase exceeds 1 line or >= 7 words), or if user checked Two-Line, or single line exceeds maxCpl:
-    // format as 2 balanced lines so text NEVER exceeds video frame!
-    const shouldDualLine = userDualLine || (fullText.length > maxCpl) || (isCleanCut && (fullText.length > maxCpl || chunkWords.length >= 7));
-    if (shouldDualLine && chunkWords.length >= 2) {
-      chunks.push({
-        words: chunkWords,
-        lines: splitIntoTwoBalancedLines(chunkWords)
-      });
-    } else {
-      chunks.push({
-        words: chunkWords,
-        lines: [chunkWords]
-      });
-    }
-  }
-
-  const chunks = [];
-  let currentChunk = [];
-
-  for (let i = 0; i < validWords.length; i++) {
-    const w = validWords[i];
-    const prevWord = currentChunk.length > 0 ? currentChunk[currentChunk.length - 1] : null;
-
-    if (currentChunk.length > 0) {
-      const projectedWords = [...currentChunk, w];
-      const projectedDuration = (w.end || w.start) - currentChunk[0].start;
-      const fullText = formatWordsLine(projectedWords);
-      const isSpeechPause = prevWord && (w.start - prevWord.end >= (isCleanCut ? 0.70 : 0.55));
-
-      let exceedsCpl = false;
-      const allowDual = userDualLine || isCleanCut;
-      if (!allowDual) {
-        exceedsCpl = fullText.length > maxCpl;
-      } else {
-        if (fullText.length > maxCpl * 2) {
-          exceedsCpl = true;
-        } else {
-          const lines = splitIntoTwoBalancedLines(projectedWords);
-          if (formatWordsLine(lines[0]).length > maxCpl || (lines[1] && formatWordsLine(lines[1]).length > maxCpl)) {
-            exceedsCpl = true;
-          }
-        }
-      }
-
-      // Sentence boundary check: if prevWord ended with sentence punctuation [.?!], break!
-      const isSentenceEnd = prevWord && /[.?!]$/.test(prevWord.text) && currentChunk.length >= 2;
-
-      // Natural clause boundary for animated chunks: break on comma if already 3+ words
-      const isClauseBreak = !isCleanCut && prevWord && /[,;:]$/.test(prevWord.text) && currentChunk.length >= 3;
-
-      const exceedsDuration = projectedDuration > maxDuration;
-      const exceedsWordCount = projectedWords.length > wordsMax;
-
-      if (exceedsWordCount || exceedsDuration || exceedsCpl || isSpeechPause || isSentenceEnd || isClauseBreak) {
-        pushChunk(currentChunk);
-        currentChunk = [];
-      }
-    }
-
-    currentChunk.push(w);
-
-    if (w.forceBreak) {
-      pushChunk(currentChunk);
-      currentChunk = [];
-    }
-  }
-
-  if (currentChunk.length > 0) {
-    pushChunk(currentChunk);
-  }
-
-  return chunks;
-}
-
-function analyzeTranscriptQC(customWords, customOptions) {
-  const chunks = buildWordChunks(customWords, customOptions);
-  let totalIssues = 0;
-  const wordWarnings = new Map();
-
-  chunks.forEach((chunk) => {
-    const words = chunk.words;
-    if (!words || words.length === 0) return;
-    const t0 = words[0].start;
-    const t1 = words[words.length - 1].end;
-    const dur = Math.max(t1 - t0, MIN_CLIP_DURATION_SEC);
-    const totalChars = words.reduce((acc, w) => acc + (w.text ? w.text.trim().length : 0), 0) + Math.max(0, words.length - 1);
-    const cps = totalChars / dur;
-    const maxCpl = Math.max(...chunk.lines.map((l) => l.map((w) => (w.text ? w.text.trim() : "")).join(" ").length));
-
-    const isOverCPS = cps > 20.0;
-    const isOverCPL = maxCpl > 38;
-
-    if (isOverCPS || isOverCPL) {
-      totalIssues++;
-      words.forEach((w, idx) => {
-        const isEnd = idx === words.length - 1;
-        wordWarnings.set(w, { isOverCPS, isOverCPL, cps, maxCpl, isEnd });
-      });
-    }
-  });
-
-  return { chunks, totalIssues, wordWarnings };
-}
+// buildWordChunks and analyzeTranscriptQC loaded from ./lib/transcript.js
 
 getEl("wordsPerClip")?.addEventListener("input", () => {
   renderWordEditor();
@@ -2921,67 +2214,10 @@ getEl("textScale")?.addEventListener("change", (e) => {
   saveAppSettings();
 });
 
-function validateTranscriptWords(items, maxItems = 50000) {
-  if (!Array.isArray(items)) return { words: [], droppedCount: 0 };
-  let droppedCount = 0;
-  const valid = [];
-
-  for (const item of items) {
-    if (valid.length >= maxItems) {
-      droppedCount++;
-      continue;
-    }
-    if (!item || typeof item !== "object") {
-      droppedCount++;
-      continue;
-    }
-    const text = typeof item.text === "string" ? item.text.trim() : "";
-    const start = Number(item.start);
-    const end = Number(item.end);
-
-    if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end < start || start < 0) {
-      droppedCount++;
-      continue;
-    }
-
-    if (/\s+/.test(text)) {
-      const parts = splitWordAtSpaces({
-        text,
-        start,
-        end,
-        isKeyword: Boolean(item.isKeyword),
-        forceBreak: Boolean(item.forceBreak)
-      });
-      parts.forEach((p) => {
-        if (valid.length < maxItems) {
-          valid.push({
-            text: p.text,
-            start: Number(p.start.toFixed(3)),
-            end: Number(p.end.toFixed(3)),
-            isKeyword: Boolean(p.isKeyword),
-            forceBreak: Boolean(p.forceBreak)
-          });
-        } else {
-          droppedCount++;
-        }
-      });
-    } else {
-      valid.push({
-        text,
-        start: Number(start.toFixed(3)),
-        end: Number(end.toFixed(3)),
-        isKeyword: Boolean(item.isKeyword),
-        forceBreak: Boolean(item.forceBreak)
-      });
-    }
-  }
-
-  valid.sort((a, b) => a.start - b.start);
-  return { words: valid, droppedCount };
-}
+// validateTranscriptWords loaded from ./lib/transcript.js
 
 getEl("btnExportSRT")?.addEventListener("click", () => {
-  const chunks = buildWordChunks();
+  const chunks = buildWordChunks(state.words);
   if (chunks.length === 0) return setStatus("No transcript to export.", "warning");
   const dlg = window.cep.fs.showSaveDialogEx("Export SRT", os.homedir(), ["srt"], "bisik.srt");
   if (!dlg.data) return;
@@ -3063,26 +2299,8 @@ getEl("btnImportFile")?.addEventListener("click", () => {
 // ============================================================================
 let lastPolledSec = -1;
 let lastMoveTime = Date.now();
+let lastTrackSyncAt = 0;
 let isPollingActive = false;
-
-function findActiveWordIndex(words, currentSec) {
-  if (!words || words.length === 0) return -1;
-  let low = 0, high = words.length - 1;
-  while (low <= high) {
-    const mid = (low + high) >> 1;
-    const w = words[mid];
-    const s = w.start - 0.05;
-    const e = w.end + 0.08;
-    if (currentSec >= s && currentSec <= e) {
-      return mid;
-    } else if (currentSec < s) {
-      high = mid - 1;
-    } else {
-      low = mid + 1;
-    }
-  }
-  return -1;
-}
 
 async function pollPlayheadStep() {
   if (typeof window === "undefined") return;
@@ -3093,6 +2311,11 @@ async function pollPlayheadStep() {
   if (isVisible && isSyncEnabled && !isPollingActive) {
     isPollingActive = true;
     try {
+      const now = Date.now();
+      if (now - lastTrackSyncAt >= 2000) {
+        lastTrackSyncAt = now;
+        await syncTracksIfSequenceChanged({ quiet: true });
+      }
       const posStr = await evalJSX("getPlayheadPosition()", 2000);
       const currentSec = parseFloat(posStr);
       if (!isNaN(currentSec) && currentSec >= 0) {
@@ -3148,120 +2371,7 @@ if (typeof window !== "undefined") {
 // ============================================================================
 // 7. TRANSCRIBE AUDIO VIA FFMPEG & WHISPER-CPP (NON-BLOCKING SPAWN + PROGRESS)
 // ============================================================================
-let activeSpawnProcess = null;
-let isTranscriptionCancelled = false;
-
-function getExecutableName(baseName) {
-  return process.platform === "win32" ? `${baseName}.exe` : baseName;
-}
-
-function getSystemEnvPath() {
-  const isWin = process.platform === "win32";
-  if (isWin) {
-    const commonWinPaths = [
-      "C:\\Program Files\\ffmpeg\\bin",
-      "C:\\ffmpeg\\bin",
-      "C:\\ProgramData\\chocolatey\\bin",
-      path.join(os.homedir(), "scoop", "shims"),
-      path.join(os.homedir(), "AppData", "Local", "Programs", "ffmpeg", "bin"),
-      path.join(os.homedir(), "AppData", "Local", "Microsoft", "WinGet", "Links"),
-      path.join(os.homedir(), ".whisper-models"),
-      path.join(os.homedir(), "whisper-cpp")
-    ];
-    return [...commonWinPaths, process.env.PATH || ""].join(path.delimiter);
-  } else {
-    const commonMacPaths = [
-      path.join(os.homedir(), "whisper-cpp"),
-      path.join(os.homedir(), ".whisper-models"),
-      path.join(os.homedir(), "Library", "Application Support", "bisik", "bin"),
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
-      "/usr/bin",
-      "/bin",
-      "/opt/local/bin"
-    ];
-    return [...commonMacPaths, process.env.PATH || ""].join(path.delimiter);
-  }
-}
-
-function resolveExecutable(primaryName, fallbackNames = []) {
-  const envPath = getSystemEnvPath();
-  const pathDirs = envPath.split(path.delimiter).filter(Boolean);
-  const candidates = [primaryName, ...fallbackNames].map(getExecutableName);
-
-  for (const binName of candidates) {
-    for (const dir of pathDirs) {
-      const fullPath = path.join(dir, binName);
-      try {
-        if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
-          return fullPath;
-        }
-      } catch (e) { }
-    }
-  }
-  return getExecutableName(primaryName);
-}
-
-function getSafeTempRoot() {
-  const base = os.tmpdir();
-  const dir = path.join(base, "bisik_scratch");
-  if (!fs.existsSync(dir)) {
-    try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { }
-  }
-  return dir;
-}
-
-function cleanupDirectorySafe(dirPath) {
-  try {
-    if (!fs.existsSync(dirPath)) return;
-    const entries = fs.readdirSync(dirPath);
-    for (const entry of entries) {
-      const full = path.join(dirPath, entry);
-      try {
-        const st = fs.statSync(full);
-        if (st.isDirectory()) cleanupDirectorySafe(full);
-        else fs.unlinkSync(full);
-      } catch (e) { }
-    }
-    fs.rmdirSync(dirPath);
-  } catch (err) { }
-}
-
-function cleanOldTempDirectories() {
-  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-  const now = Date.now();
-  const rootsToScan = [os.tmpdir(), getSafeTempRoot()];
-
-  for (const root of rootsToScan) {
-    try {
-      if (!fs.existsSync(root)) continue;
-      const entries = fs.readdirSync(root);
-      for (const name of entries) {
-        if (name.startsWith("bisik_job_") || name.startsWith("bisik_payload_") || name.startsWith("bisik_temp") || name.startsWith("bisik_")) {
-          const full = path.join(root, name);
-          try {
-            const st = fs.statSync(full);
-            if (now - st.mtimeMs > ONE_DAY_MS) {
-              cleanupDirectorySafe(full);
-            }
-          } catch (e) { }
-        }
-      }
-    } catch (err) { }
-  }
-}
-
 let currentJob = null;
-function createJob() {
-  const dir = fs.mkdtempSync(path.join(getSafeTempRoot(), "bisik_job_"));
-  return { id: String(Date.now()), dir, cancelled: false, children: new Set() };
-}
-
-function cancelJob(job) {
-  if (!job) return;
-  job.cancelled = true;
-  job.children.forEach(terminateProcess);
-}
 
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
@@ -3276,188 +2386,6 @@ if (typeof process !== "undefined" && process.on) {
 
 // Clean old temporary jobs on module boot
 try { cleanOldTempDirectories(); } catch (bootCleanErr) { }
-
-function buildChildEnv() {
-  const envPath = getSystemEnvPath();
-  const clean = { ...process.env };
-  if (process.platform === "win32") {
-    for (const key of Object.keys(clean)) {
-      if (key.toLowerCase() === "path") delete clean[key];
-    }
-  }
-  clean.PATH = envPath;
-  return clean;
-}
-
-let cachedWhisperCaps = null;
-function probeWhisperCapabilities(whisperBin, env) {
-  if (cachedWhisperCaps) return cachedWhisperCaps;
-  try {
-    let output = "";
-    try {
-      const res = spawnSync(whisperBin, ["--help"], {
-        env: env || process.env,
-        timeout: 5000,
-        windowsHide: true,
-        encoding: "utf8"
-      });
-      output = ((res.stdout || "") + "\n" + (res.stderr || "")).toString();
-    } catch (cmdErr) {
-      if (cmdErr && cmdErr.stdout) output += cmdErr.stdout.toString();
-      if (cmdErr && cmdErr.stderr) output += cmdErr.stderr.toString();
-    }
-
-    if (!output || output.trim().length === 0) {
-      throw new Error("Empty help output from whisper-cli");
-    }
-
-    cachedWhisperCaps = {
-      supportsNoPrints: output.includes("-np") || output.includes("--no-prints"),
-      supportsPrintProgress: output.includes("-pp") || output.includes("--print-progress"),
-      supportsMaxContext: output.includes("-mc") || output.includes("--max-context"),
-      supportsEntropyThold: output.includes("--entropy-thold") || output.includes("-et"),
-      supportsLogprobThold: output.includes("--logprob-thold") || output.includes("-lpt"),
-      supportsSplitOnWord: output.includes("-sow") || output.includes("--split-on-word"),
-      supportsMaxLen: output.includes("-ml") || output.includes("--max-len"),
-      supportsOutputJsonFull: output.includes("-ojf") || output.includes("--output-json-full"),
-      supportsSuppressNst: output.includes("--suppress-nst"),
-      isWhisperCpp: output.includes("whisper-cli") || output.includes("usage: main") || output.includes("ggml") || output.includes("--model")
-    };
-  } catch (err) {
-    cachedWhisperCaps = {
-      supportsNoPrints: true,
-      supportsPrintProgress: true,
-      supportsMaxContext: true,
-      supportsEntropyThold: false,
-      supportsLogprobThold: false,
-      supportsSplitOnWord: true,
-      supportsMaxLen: true,
-      supportsOutputJsonFull: true,
-      supportsSuppressNst: false,
-      isWhisperCpp: true
-    };
-  }
-  return cachedWhisperCaps;
-}
-
-function findAvailableWhisperModel(extRoot, lang = "id") {
-  const candidateDirs = [
-    path.join(os.homedir(), ".whisper-models"),
-    path.join(os.homedir(), "whisper-models"),
-    path.join(os.homedir(), "whisper-cpp", "models"),
-    path.join(os.homedir(), "whisper-cpp"),
-    path.join(os.homedir(), "Library", "Application Support", "bisik", "models"),
-    path.join(os.homedir(), "AppData", "Local", "whisper-models"),
-    path.join(extRoot || "", "models")
-  ];
-
-  // Prioritize quality models: Turbo -> Large-v3 -> Medium -> Small -> Base -> Tiny
-  const preferredFiles = [
-    "ggml-large-v3-turbo.bin",
-    "ggml-large-v3.bin",
-    "ggml-medium.bin",
-    "ggml-small.bin",
-    "ggml-base.bin",
-    "ggml-tiny.bin"
-  ];
-
-  for (const dir of candidateDirs) {
-    for (const f of preferredFiles) {
-      if (lang !== "en" && f.endsWith(".en.bin")) continue;
-      const p = path.join(dir, f);
-      try {
-        if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
-      } catch (e) { }
-    }
-  }
-
-  for (const dir of candidateDirs) {
-    try {
-      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
-        const entries = fs.readdirSync(dir);
-        const binFile = entries.find((e) => {
-          if (!e.startsWith("ggml-") || !e.endsWith(".bin")) return false;
-          if (e.includes("silero")) return false; // reject VAD model
-          if (lang !== "en" && e.endsWith(".en.bin")) return false;
-          return true;
-        });
-        if (binFile) return path.join(dir, binFile);
-      }
-    } catch (e) { }
-  }
-
-  return null;
-}
-
-function terminateProcess(proc) {
-  if (!proc || !proc.pid) return;
-  try {
-    if (process.platform === "win32") {
-      try {
-        execSync(`taskkill /pid ${proc.pid} /T /F`, { stdio: "ignore" });
-      } catch (e) {
-        try { proc.kill(); } catch (e2) { }
-      }
-    } else {
-      try {
-        proc.kill("SIGKILL");
-      } catch (e) {
-        try { proc.kill("SIGTERM"); } catch (e2) { }
-      }
-    }
-  } catch (err) { }
-}
-
-function runAsyncProcess(cmd, args, opts = {}) {
-  const options = (opts && opts.PATH) ? { env: opts } : (opts || {});
-  return new Promise((resolve, reject) => {
-    try {
-      const child = spawn(cmd, args, {
-        env: options.env || process.env,
-        cwd: options.cwd,
-        windowsHide: true,
-        stdio: ["ignore", "ignore", "pipe"]
-      });
-      activeSpawnProcess = child;
-      if (options.job && options.job.children) {
-        options.job.children.add(child);
-      }
-      let tail = "";
-      let stderrRemainder = "";
-      child.stderr.on("data", (d) => {
-        const s = d.toString();
-        tail = (tail + s).slice(-8192);
-        if (options.onStderr) {
-          options.onStderr(s);
-        }
-        if (options.onProgress) {
-          const streamText = stderrRemainder + s;
-          const matches = [...streamText.matchAll(/progress\s*=\s*(\d+)%/g)];
-          matches.forEach((m) => {
-            const pct = parseInt(m[1], 10);
-            if (!isNaN(pct)) options.onProgress(pct);
-          });
-          stderrRemainder = streamText.slice(-64);
-        }
-      });
-      child.on("error", (err) => {
-        if (options.job && options.job.children) options.job.children.delete(child);
-        activeSpawnProcess = null;
-        reject(err);
-      });
-      child.on("close", (code) => {
-        if (options.job && options.job.children) options.job.children.delete(child);
-        activeSpawnProcess = null;
-        if (options.job && options.job.cancelled) return reject(new Error("Transcription cancelled by user."));
-        if (code === 0) resolve();
-        else reject(new Error(tail.trim() || `${cmd} exited with code ${code}`));
-      });
-    } catch (e) {
-      activeSpawnProcess = null;
-      reject(e);
-    }
-  });
-}
 
 const progressContainer = getEl("transcribeProgressContainer");
 const progressBar = getEl("transcribeProgressBar");
@@ -3484,6 +2412,7 @@ btnTranscribe?.addEventListener("click", async () => {
 
   let job = null;
   try {
+    await syncTracksIfSequenceChanged();
     const trackIdx = audioSelect ? audioSelect.value : null;
     if (trackIdx === null || trackIdx === "") {
       throw new Error("No audio track selected.");
@@ -3688,6 +2617,12 @@ btnTranscribe?.addEventListener("click", async () => {
     if (caps.supportsEntropyThold) whisperArgs.push("--entropy-thold", "2.4");
     if (caps.supportsLogprobThold) whisperArgs.push("--logprob-thold", "-1.0");
     if (caps.supportsSuppressNst) whisperArgs.push("--suppress-nst");
+    if (caps.supportsFlashAttn) whisperArgs.push("-fa");
+
+    const vadModelPath = caps.supportsVad ? findAvailableVadModel(extRoot) : null;
+    if (vadModelPath) {
+      whisperArgs.push("--vad", "-vm", vadModelPath);
+    }
 
     await runAsyncProcess(
       whisperBin,
@@ -3833,6 +2768,8 @@ btnRender?.addEventListener("click", async () => {
   btnRender.disabled = true;
 
   try {
+    await syncTracksIfSequenceChanged();
+
     const styleFile = (getEl("styleSelect") && getEl("styleSelect").value) ? getEl("styleSelect").value : "bisik_clean-cut.mogrt";
     const userDualLine = Boolean(getEl("chkDualLine") && getEl("chkDualLine").checked);
     const chunks = buildWordChunks(state.words, {
@@ -3841,7 +2778,15 @@ btnRender?.addEventListener("click", async () => {
     });
     if (chunks.length === 0) return setStatus("No words to render.", "warning");
 
-    const videoTrackIdx = parseInt(videoSelect.value, 10);
+    let videoTrackIdx = parseInt(videoSelect.value, 10);
+    if (isNaN(videoTrackIdx) || videoTrackIdx < 0) {
+      await loadTracks({ applyDefaults: false });
+      videoTrackIdx = parseInt(videoSelect.value, 10);
+    }
+    if (isNaN(videoTrackIdx) || videoTrackIdx < 0) {
+      btnRender.disabled = false;
+      return setStatus("No target video track available in active sequence. Open a sequence and click Refresh.", "error");
+    }
     const rawFont = getEl("fontSelect") ? getEl("fontSelect").value : "Arial-Black";
     const fontName = resolvePostScriptName(rawFont);
     const highlightMode = getEl("highlightMode").value;
@@ -4028,7 +2973,11 @@ btnRender?.addEventListener("click", async () => {
 let clearConfirmTimer = null;
 const btnClearTrack = getEl("btnClearTrack");
 btnClearTrack?.addEventListener("click", async () => {
+  await syncTracksIfSequenceChanged();
   const videoTrackIdx = parseInt(videoSelect.value, 10);
+  if (isNaN(videoTrackIdx) || videoTrackIdx < 0) {
+    return setStatus("No target video track available. Select an active sequence.", "warning");
+  }
 
   // If already in confirming state, execute the clear:
   if (btnClearTrack.dataset.confirming === "true") {
@@ -4102,6 +3051,8 @@ if (typeof module !== "undefined" && module.exports) {
     MIN_CLIP_DURATION_SEC,
     SPECTRUM_SWATCHES,
     BISIK_ANIMATION_STYLES,
+    DEFAULT_PRESETS,
+    normalizePosPreset,
     measureWordInputWidth,
     reconstructFullWords,
     buildWordChunks,

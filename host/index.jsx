@@ -244,7 +244,12 @@ function getSequenceTracksInfo() {
         });
     }
 
+    var seqId = "";
+    try { if (seq.sequenceID) seqId = String(seq.sequenceID); } catch (idErr) {}
+    if (!seqId) { try { seqId = String(seq.name || ""); } catch (nErr) {} }
+
     return JSON.stringify({
+        sequenceId: seqId,
         sequenceName: seq.name,
         resolution: metrics.width + "×" + metrics.height,
         profile: metrics.profile,
@@ -255,86 +260,184 @@ function getSequenceTracksInfo() {
     });
 }
 
-function getTrackAudioClipsByRange(trackIndex, rangeMode) {
-    var seq = bisikGetActiveSequence();
-    if (!seq) return JSON.stringify({ error: "No active sequence found." });
+function bisikFindSequenceByClip(clip) {
+    if (!clip || !app || !app.project || !app.project.sequences) return null;
+    var pItem = null;
+    try { pItem = clip.projectItem; } catch (e) {}
+    var targetName = "";
+    var targetNodeId = "";
+    try { if (pItem && pItem.name) targetName = String(pItem.name); } catch (e1) {}
+    try { if (!targetName && clip.name) targetName = String(clip.name); } catch (e2) {}
+    try { if (pItem && pItem.nodeId) targetNodeId = String(pItem.nodeId); } catch (e3) {}
 
-    var track = seq.audioTracks[parseInt(trackIndex, 10)];
-    if (!track || track.clips.numItems === 0) {
-        return JSON.stringify({ error: "Selected audio track is empty." });
-    }
-
-    var seqIn = seq.getInPointAsTime().seconds;
-    var seqOut = seq.getOutPointAsTime().seconds;
-    var hasInOut = (seqIn >= 0 && seqOut > seqIn && seqOut < 86400);
-
-    if (rangeMode === "inout" && !hasInOut) {
-        return JSON.stringify({ error: "Set In & Out points on the timeline first (I / O)." });
-    }
-
-    var clipList = [];
-    var unsupportedCount = 0;
-    for (var i = 0; i < track.clips.numItems; i++) {
-        var clip = track.clips[i];
-        if (!clip) continue;
-        try { if (clip.disabled) continue; } catch (disErr) {}
-        if (rangeMode === "selected" && !clip.isSelected()) continue;
-
-        var cStart = clip.start.seconds;
-        var cEnd = clip.end.seconds;
-        var cIn = clip.inPoint.seconds;
-        var cOut = clip.outPoint.seconds;
-
-        var origTimelineDur = cEnd - cStart;
-        var origSourceDur = cOut - cIn;
-        var speedRatio = (origTimelineDur > 0 && origSourceDur > 0) ? (origSourceDur / origTimelineDur) : 1.0;
-
-        if (rangeMode === "inout") {
-            if (cEnd <= seqIn || cStart >= seqOut) continue;
-
-            if (cStart < seqIn) {
-                var startDelta = seqIn - cStart;
-                cIn += (startDelta * speedRatio);
-                cStart = seqIn;
-            }
-            if (cEnd > seqOut) {
-                var endDelta = cEnd - seqOut;
-                cOut -= (endDelta * speedRatio);
-                cEnd = seqOut;
-            }
-        }
-
-        var mediaPath = "";
+    for (var s = 0; s < app.project.sequences.numSequences; s++) {
+        var cand = app.project.sequences[s];
+        if (!cand) continue;
         try {
-            if (clip.projectItem) {
-                mediaPath = clip.projectItem.getMediaPath();
+            if (targetNodeId && cand.projectItem && String(cand.projectItem.nodeId) === targetNodeId) {
+                return cand;
             }
-        } catch (e) {}
+        } catch (nErr) {}
+        try {
+            if (targetName && String(cand.name) === targetName) {
+                return cand;
+            }
+        } catch (nmErr) {}
+    }
+    return null;
+}
 
-        if (mediaPath && cOut > cIn) {
-            clipList.push({
-                mediaPath: mediaPath,
-                timelineStart: cStart,
-                timelineEnd: cEnd,
-                inPoint: cIn,
-                outPoint: cOut,
-                speedRatio: speedRatio
-            });
-        } else {
-            unsupportedCount++;
+function bisikCollectSequenceAudioWindow(seqObj, winStart, winEnd, parentTimelineOffset, parentRatio, outClips, depth) {
+    if (!seqObj || !seqObj.audioTracks || depth > 4) return 0;
+    var unresolved = 0;
+    for (var a = 0; a < seqObj.audioTracks.numTracks; a++) {
+        var trk = seqObj.audioTracks[a];
+        if (!trk || !trk.clips) continue;
+        try { if (trk.isMuted && trk.isMuted()) continue; } catch (mErr) {}
+
+        for (var i = 0; i < trk.clips.numItems; i++) {
+            var c = trk.clips[i];
+            if (!c) continue;
+            try { if (c.disabled) continue; } catch (disErr) {}
+
+            var s0 = c.start.seconds;
+            var e0 = c.end.seconds;
+            if (e0 <= winStart || s0 >= winEnd) continue;
+
+            var cIn = c.inPoint.seconds;
+            var cOut = c.outPoint.seconds;
+            var tlDur = e0 - s0;
+            var srcDur = cOut - cIn;
+            var localRatio = (tlDur > 0 && srcDur > 0) ? (srcDur / tlDur) : 1.0;
+
+            if (s0 < winStart) {
+                cIn += (winStart - s0) * localRatio;
+                s0 = winStart;
+            }
+            if (e0 > winEnd) {
+                cOut -= (e0 - winEnd) * localRatio;
+                e0 = winEnd;
+            }
+
+            var mappedTlStart = parentTimelineOffset + ((s0 - winStart) / parentRatio);
+            var mappedTlEnd = parentTimelineOffset + ((e0 - winStart) / parentRatio);
+            var combinedRatio = parentRatio * localRatio;
+
+            var mPath = "";
+            try { if (c.projectItem) mPath = c.projectItem.getMediaPath(); } catch (pErr) {}
+
+            if (mPath && cOut > cIn) {
+                outClips.push({
+                    mediaPath: mPath,
+                    timelineStart: mappedTlStart,
+                    timelineEnd: mappedTlEnd,
+                    inPoint: cIn,
+                    outPoint: cOut,
+                    speedRatio: combinedRatio
+                });
+            } else {
+                var subSeq = bisikFindSequenceByClip(c);
+                if (subSeq) {
+                    unresolved += bisikCollectSequenceAudioWindow(subSeq, cIn, cOut, mappedTlStart, combinedRatio, outClips, depth + 1);
+                } else {
+                    unresolved++;
+                }
+            }
         }
     }
+    return unresolved;
+}
 
-    if (clipList.length === 0) {
-        if (unsupportedCount > 0) {
-            return JSON.stringify({
-                error: "Selected clips are nested sequences, multicam, or synthetic audio without source media files. Please Render and Replace audio or export track before transcribing."
-            });
+function getTrackAudioClipsByRange(trackIndex, rangeMode) {
+    try {
+        var seq = bisikGetActiveSequence();
+        if (!seq) return JSON.stringify({ error: "No active sequence found." });
+
+        var tIdx = parseInt(trackIndex, 10);
+        var track = (!isNaN(tIdx) && tIdx >= 0 && tIdx < seq.audioTracks.numTracks) ? seq.audioTracks[tIdx] : null;
+        if (!track || track.clips.numItems === 0) {
+            return JSON.stringify({ error: "Selected audio track is empty." });
         }
-        return JSON.stringify({ error: "No audio clips found in the selected range." });
-    }
 
-    return JSON.stringify({ clips: clipList, unsupportedCount: unsupportedCount });
+        var seqIn = seq.getInPointAsTime().seconds;
+        var seqOut = seq.getOutPointAsTime().seconds;
+        var hasInOut = (seqIn >= 0 && seqOut > seqIn && seqOut < 86400);
+
+        if (rangeMode === "inout" && !hasInOut) {
+            return JSON.stringify({ error: "Set In & Out points on the timeline first (I / O)." });
+        }
+
+        var clipList = [];
+        var unsupportedCount = 0;
+        for (var i = 0; i < track.clips.numItems; i++) {
+            var clip = track.clips[i];
+            if (!clip) continue;
+            try { if (clip.disabled) continue; } catch (disErr) {}
+            if (rangeMode === "selected" && !clip.isSelected()) continue;
+
+            var cStart = clip.start.seconds;
+            var cEnd = clip.end.seconds;
+            var cIn = clip.inPoint.seconds;
+            var cOut = clip.outPoint.seconds;
+
+            var origTimelineDur = cEnd - cStart;
+            var origSourceDur = cOut - cIn;
+            var speedRatio = (origTimelineDur > 0 && origSourceDur > 0) ? (origSourceDur / origTimelineDur) : 1.0;
+
+            if (rangeMode === "inout") {
+                if (cEnd <= seqIn || cStart >= seqOut) continue;
+
+                if (cStart < seqIn) {
+                    var startDelta = seqIn - cStart;
+                    cIn += (startDelta * speedRatio);
+                    cStart = seqIn;
+                }
+                if (cEnd > seqOut) {
+                    var endDelta = cEnd - seqOut;
+                    cOut -= (endDelta * speedRatio);
+                    cEnd = seqOut;
+                }
+            }
+
+            var mediaPath = "";
+            try {
+                if (clip.projectItem) {
+                    mediaPath = clip.projectItem.getMediaPath();
+                }
+            } catch (e) {}
+
+            if (mediaPath && cOut > cIn) {
+                clipList.push({
+                    mediaPath: mediaPath,
+                    timelineStart: cStart,
+                    timelineEnd: cEnd,
+                    inPoint: cIn,
+                    outPoint: cOut,
+                    speedRatio: speedRatio
+                });
+            } else {
+                var nestedSeq = bisikFindSequenceByClip(clip);
+                if (nestedSeq && cOut > cIn) {
+                    unsupportedCount += bisikCollectSequenceAudioWindow(nestedSeq, cIn, cOut, cStart, speedRatio, clipList, 1);
+                } else {
+                    unsupportedCount++;
+                }
+            }
+        }
+
+        if (clipList.length === 0) {
+            if (unsupportedCount > 0) {
+                return JSON.stringify({
+                    error: "Selected clips are multicam or synthetic audio without source media files. Please Render and Replace audio or export track before transcribing."
+                });
+            }
+            return JSON.stringify({ error: "No audio clips found in the selected range." });
+        }
+
+        return JSON.stringify({ clips: clipList, unsupportedCount: unsupportedCount });
+    } catch (audioErr) {
+        return JSON.stringify({ error: "ExtendScript Error in getTrackAudioClipsByRange: " + (audioErr.message || String(audioErr)) });
+    }
 }
 
 function getPlayheadPosition() {
@@ -387,37 +490,55 @@ function bisikIsBisikCaptionClip(clip) {
 }
 
 function bisikCountClearable(videoTrackIndex) {
-    var seq = bisikGetActiveSequence();
-    if (!seq) return JSON.stringify({ error: "No active sequence found." });
+    try {
+        var seq = bisikGetActiveSequence();
+        if (!seq) return JSON.stringify({ error: "No active sequence found." });
 
-    var videoCount = 0;
-    var vTrack = seq.videoTracks[parseInt(videoTrackIndex, 10)];
-    if (vTrack) {
-        for (var i = 0; i < vTrack.clips.numItems; i++) {
-            if (bisikIsBisikCaptionClip(vTrack.clips[i])) videoCount++;
+        var vIdx = parseInt(videoTrackIndex, 10);
+        if (isNaN(vIdx) || vIdx < 0 || vIdx >= seq.videoTracks.numTracks) {
+            return JSON.stringify({ error: "Target video track index is invalid." });
         }
-    }
 
-    return JSON.stringify({ videoCount: videoCount, total: videoCount });
+        var videoCount = 0;
+        var vTrack = seq.videoTracks[vIdx];
+        if (vTrack) {
+            for (var i = 0; i < vTrack.clips.numItems; i++) {
+                if (bisikIsBisikCaptionClip(vTrack.clips[i])) videoCount++;
+            }
+        }
+
+        return JSON.stringify({ videoCount: videoCount, total: videoCount });
+    } catch (cntErr) {
+        return JSON.stringify({ error: "ExtendScript Error in bisikCountClearable: " + (cntErr.message || String(cntErr)) });
+    }
 }
 
 function clearTargetTracks(videoTrackIndex) {
-    var seq = bisikGetActiveSequence();
-    if (!seq) return JSON.stringify({ error: "No active sequence found." });
+    try {
+        var seq = bisikGetActiveSequence();
+        if (!seq) return JSON.stringify({ error: "No active sequence found." });
 
-    var removedVideo = 0;
-    var vTrack = seq.videoTracks[parseInt(videoTrackIndex, 10)];
-    if (vTrack) {
-        for (var i = vTrack.clips.numItems - 1; i >= 0; i--) {
-            var vClip = vTrack.clips[i];
-            if (bisikIsBisikCaptionClip(vClip)) {
-                vClip.remove(false, false);
-                removedVideo++;
+        var vIdx = parseInt(videoTrackIndex, 10);
+        if (isNaN(vIdx) || vIdx < 0 || vIdx >= seq.videoTracks.numTracks) {
+            return JSON.stringify({ error: "Target video track index is invalid." });
+        }
+
+        var removedVideo = 0;
+        var vTrack = seq.videoTracks[vIdx];
+        if (vTrack) {
+            for (var i = vTrack.clips.numItems - 1; i >= 0; i--) {
+                var vClip = vTrack.clips[i];
+                if (bisikIsBisikCaptionClip(vClip)) {
+                    vClip.remove(false, false);
+                    removedVideo++;
+                }
             }
         }
-    }
 
-    return JSON.stringify({ success: true, removedVideo: removedVideo });
+        return JSON.stringify({ success: true, removedVideo: removedVideo });
+    } catch (clrErr) {
+        return JSON.stringify({ error: "ExtendScript Error in clearTargetTracks: " + (clrErr.message || String(clrErr)) });
+    }
 }
 
 function bisikReadTextFile(p) {
@@ -594,7 +715,16 @@ function bisikGetActiveSequenceId() {
     if (!seqId) {
         try { seqId = String(seq.name || "default_seq"); } catch (nErr) { seqId = "unknown_seq"; }
     }
-    return JSON.stringify({ sequenceId: seqId, sequenceName: seq.name || "" });
+    var vCount = 0;
+    var aCount = 0;
+    try { if (seq.videoTracks) vCount = seq.videoTracks.numTracks; } catch (vErr) {}
+    try { if (seq.audioTracks) aCount = seq.audioTracks.numTracks; } catch (aErr) {}
+    return JSON.stringify({
+        sequenceId: seqId,
+        sequenceName: seq.name || "",
+        videoTrackCount: vCount,
+        audioTrackCount: aCount
+    });
 }
 
 function bisikRangeHasForeignClip(track, startSec, endSec, ownPrefix) {
@@ -615,7 +745,7 @@ function bisikPrecheckTarget(videoTrackIndex, startSecOrAudioTrackIndex, endSecO
 
         var vIdx = parseInt(videoTrackIndex, 10);
         if (isNaN(vIdx) || vIdx < 0 || vIdx >= seq.videoTracks.numTracks) {
-            return JSON.stringify({ error: "Target video track index is invalid." });
+            return JSON.stringify({ error: "Target video track index (" + vIdx + ") is invalid for \"" + (seq.name || "active sequence") + "\" (only " + seq.videoTracks.numTracks + " video track). Click Refresh or select an available track." });
         }
 
         // Legacy audio track bounds check support

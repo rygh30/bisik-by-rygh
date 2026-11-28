@@ -2,7 +2,7 @@ const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { BISIK_ANIMATION_STYLES, SPECTRUM_SWATCHES } = require("../client/main.js");
+const { BISIK_ANIMATION_STYLES, SPECTRUM_SWATCHES, DEFAULT_PRESETS, normalizePosPreset } = require("../client/main.js");
 
 describe("DOM and Assets Integrity", () => {
   const root = path.resolve(__dirname, "..");
@@ -41,10 +41,15 @@ describe("DOM and Assets Integrity", () => {
     assert.ok(htmlContent.includes('id="customFontMenu"'), "Must include customFontMenu");
     assert.ok(htmlContent.includes('id="fontSearchInput"'), "Must include fontSearchInput");
 
-    // Verify responsive position presets
+    // Verify responsive position presets & legacy Y-pixel normalization
     assert.ok(htmlContent.includes('value="bottom"'), "Must include bottom position preset");
     assert.ok(htmlContent.includes('value="center"'), "Must include center position preset");
     assert.ok(htmlContent.includes('value="top"'), "Must include top position preset");
+    assert.equal(normalizePosPreset("880"), "bottom");
+    assert.equal(normalizePosPreset("540"), "center");
+    assert.equal(normalizePosPreset("180"), "top");
+    assert.equal(normalizePosPreset("CENTER"), "center");
+    assert.ok(DEFAULT_PRESETS.every(p => ["bottom", "center", "top"].includes(p.posY)), "Default presets must use semantic posY values");
   });
 
   test("all getEl IDs in main.js exist in index.html", () => {

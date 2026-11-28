@@ -12,6 +12,8 @@ describe("Whisper Capabilities Probing & Flag Detection", () => {
     assert.equal(typeof caps.supportsSplitOnWord, "boolean");
     assert.equal(typeof caps.supportsMaxContext, "boolean");
     assert.equal(typeof caps.supportsOutputJsonFull, "boolean");
+    assert.equal(typeof caps.supportsFlashAttn, "boolean");
+    assert.equal(typeof caps.supportsVad, "boolean");
     assert.equal(typeof caps.isWhisperCpp, "boolean");
   });
 
