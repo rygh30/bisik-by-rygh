@@ -1,3 +1,27 @@
 {
-  "buildPath": "code"
+  "buildPath": "code",
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "client/index.html"
+        ],
+        "createdAt": "2026-11-30T15:44:27.155Z",
+        "reason": "Agent: animated Active Highlight caption preset thumbnail simulates After Effects subtitle glow on video preview"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "client/styles/main.css"
+        ],
+        "createdAt": "2026-11-30T15:44:42.794Z",
+        "reason": "Agent: word-chip.force-break border-right marks an inline caption phrase-break delimiter after a word token, not a decorative side-tab card"
+      }
+    ]
+  }
 }
