@@ -1,6 +1,6 @@
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
-const { filterFillerWords } = require("../client/main.js");
+const { filterFillerWords, autoDetectKeyword } = require("../client/main.js");
 
 describe("Transcript Cleaning: Filler Words, Bracket Noise & Stutters", () => {
   test("returns empty array for empty or non-array inputs", () => {
@@ -42,18 +42,18 @@ describe("Transcript Cleaning: Filler Words, Bracket Noise & Stutters", () => {
     assert.deepStrictEqual(resultTexts, ["Selamat", "pagi", "semuanya"]);
   });
 
-  test("removes consecutive duplicate stutter words occurring within 0.65s", () => {
+  test("removes true short stutter words when removeStutters is enabled while preserving normal speech", () => {
     const words = [
-      { text: "Saya", start: 0.0, end: 0.4 },
-      { text: "saya", start: 0.45, end: 0.8 },
-      { text: "ingin", start: 0.9, end: 1.3 },
-      { text: "makan", start: 1.4, end: 1.8 }
+      { text: "Sa", start: 0.0, end: 0.08 },
+      { text: "sa", start: 0.13, end: 0.22 },
+      { text: "ingin", start: 0.4, end: 0.8 },
+      { text: "makan", start: 0.9, end: 1.3 }
     ];
 
-    const result = filterFillerWords(words);
+    const result = filterFillerWords(words, { removeFillers: true, removeStutters: true, lang: "id" });
     const resultTexts = result.map((w) => w.text);
 
-    assert.deepStrictEqual(resultTexts, ["Saya", "ingin", "makan"]);
+    assert.deepStrictEqual(resultTexts, ["Sa", "ingin", "makan"]);
   });
 
   test("preserves legitimate repeated words separated by normal sentence pause", () => {
@@ -64,6 +64,31 @@ describe("Transcript Cleaning: Filler Words, Bracket Noise & Stutters", () => {
 
     const result = filterFillerWords(words);
     assert.strictEqual(result.length, 2);
+  });
+
+  test("preserves Indonesian reduplication words even when removeStutters is true", () => {
+    const words = [
+      { text: "sama", start: 0.0, end: 0.25 },
+      { text: "sama", start: 0.28, end: 0.52 },
+      { text: "hati", start: 0.6, end: 0.85 },
+      { text: "hati", start: 0.88, end: 1.1 },
+      { text: "jalan", start: 1.2, end: 1.45 },
+      { text: "jalan", start: 1.48, end: 1.72 }
+    ];
+
+    const result = filterFillerWords(words, { removeFillers: true, removeStutters: true, lang: "id" });
+    assert.deepStrictEqual(result.map((w) => w.text), ["sama", "sama", "hati", "hati", "jalan", "jalan"]);
+  });
+
+  test("autoDetectKeyword detects Indonesian currency and nominal units without false positives", () => {
+    assert.strictEqual(autoDetectKeyword("Rp50.000"), true);
+    assert.strictEqual(autoDetectKeyword("100%"), true);
+    assert.strictEqual(autoDetectKeyword("juta"), true);
+    assert.strictEqual(autoDetectKeyword("miliar"), true);
+    assert.strictEqual(autoDetectKeyword("USD"), true);
+    assert.strictEqual(autoDetectKeyword("rapat"), false);
+    assert.strictEqual(autoDetectKeyword("rumah"), false);
+    assert.strictEqual(autoDetectKeyword("berjalan"), false);
   });
 });
 

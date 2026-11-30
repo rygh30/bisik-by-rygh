@@ -1,11 +1,11 @@
 ================================================================================
    INSTALLATION GUIDE - bisik by rygh (Adobe Premiere Pro Extension)
-   Version: 1.1.0 | Platform: Windows 10 & Windows 11 (64-bit)
+   Version: 1.2.0 | Platform: Windows 10 & Windows 11 (64-bit)
 ================================================================================
 
 Thank you for choosing bisik by rygh!
-This package installs 14 kinetic and documentary caption styles, procedural sound
-effects, and offline AI speech transcription directly into Adobe Premiere Pro.
+This package installs 21 kinetic and documentary caption styles and offline AI
+speech transcription directly into Adobe Premiere Pro.
 
 To complete installation on Windows, follow the 3 steps below.
 
@@ -33,10 +33,10 @@ STEP 2: CONFIGURE THE AI & AUDIO ENGINE (FFmpeg & Whisper)
 2. A Command Prompt window will open:
    - The script will automatically verify, download, and configure portable
      binaries for FFmpeg and Whisper CLI directly into your user profile.
-   - When prompted for the speech recognition model, Option [5] (Large-v3, ~3.1 GB)
-     is strongly recommended for maximum accuracy and punctuation precision.
-     For lighter systems, Option [2] (Base, ~145 MB) or Option [3] (Small, ~460 MB)
-     can be chosen.
+   - When prompted for the speech recognition model, Option [5] (Large-v3 Turbo, ~1.6 GB)
+     is strongly recommended for fast professional precision, or Option [6]
+     (Large-v3, ~3.1 GB) for maximum precision. For lighter systems, Option [2]
+     (Base, ~145 MB) or Option [3] (Small, ~460 MB) can be chosen.
 3. Once the message "AI ENGINE SETUP COMPLETED" appears, press any key to close.
 
 --------------------------------------------------------------------------------

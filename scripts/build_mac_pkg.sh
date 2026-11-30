@@ -29,9 +29,10 @@ cp -R "$PROJECT_DIR/CSXS" "$TARGET_EXT_DIR/"
 cp -R "$PROJECT_DIR/client" "$TARGET_EXT_DIR/"
 cp -R "$PROJECT_DIR/host" "$TARGET_EXT_DIR/"
 cp -R "$PROJECT_DIR/assets" "$TARGET_EXT_DIR/"
-cp "$PROJECT_DIR/package.json" "$TARGET_EXT_DIR/"
 
-# Strip OS metadata, temporary and development-only files
+# Exclude legacy/dead assets, dev package.json, OS metadata, and extended attributes
+rm -rf "$TARGET_EXT_DIR/assets/legacy_mogrts" "$TARGET_EXT_DIR/assets/sfx"
+rm -f "$TARGET_EXT_DIR/package.json"
 export COPYFILE_DISABLE=1
 find "$STAGE_ROOT" \( -name ".DS_Store" -o -name "Thumbs.db" -o -name "__MACOSX" -o -name ".debug" -o -name "._*" \) -prune -exec rm -rf {} + 2>/dev/null || true
 dot_clean -m "$STAGE_ROOT" 2>/dev/null || true
@@ -49,12 +50,41 @@ elif [ -f "$INSTALLER_ASSETS_DIR/eula.txt" ]; then
 fi
 
 echo "2. Building component package (pkgbuild)..."
-pkgbuild --root "$STAGE_ROOT" \
+RAW_COMPONENT_PKG="$WORK_DIR/bisik_component_raw.pkg"
+EXP_COMPONENT_DIR="$WORK_DIR/bisik_component_expanded"
+COPYFILE_DISABLE=1 pkgbuild --root "$STAGE_ROOT" \
          --identifier "com.rygh.bisik.pkg" \
          --version "$VERSION" \
          --install-location "/" \
          --scripts "$SCRIPTS_DIR" \
-         "$COMPONENT_PKG"
+         "$RAW_COMPONENT_PKG"
+
+echo "2b. Stripping macOS AppleDouble (._*) entries from component payload..."
+pkgutil --expand "$RAW_COMPONENT_PKG" "$EXP_COMPONENT_DIR"
+python3 - "$EXP_COMPONENT_DIR/Payload" << 'PYEOF'
+import gzip, os, sys
+p = sys.argv[1]
+data = gzip.decompress(open(p, "rb").read())
+out = bytearray()
+i = 0
+while i + 76 <= len(data):
+    assert data[i:i+6] == b"070707", f"Unexpected CPIO magic at {i}"
+    namesize = int(data[i+59:i+65], 8)
+    filesize = int(data[i+65:i+76], 8)
+    name = data[i+76:i+76+namesize-1].decode("utf-8", "replace")
+    rec_end = i + 76 + namesize + filesize
+    if name == "TRAILER!!!":
+        out.extend(data[i:rec_end])
+        break
+    if not os.path.basename(name).startswith("._"):
+        out.extend(data[i:rec_end])
+    i = rec_end
+while len(out) % 512 != 0:
+    out.append(0)
+open(p, "wb").write(gzip.compress(bytes(out)))
+PYEOF
+mkbom "$STAGE_ROOT" "$EXP_COMPONENT_DIR/Bom"
+pkgutil --flatten "$EXP_COMPONENT_DIR" "$COMPONENT_PKG"
 
 echo "3. Creating distribution specification with EULA license..."
 cat << EOF > "$DISTRIBUTION_XML"

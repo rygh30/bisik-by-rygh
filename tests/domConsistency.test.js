@@ -52,14 +52,24 @@ describe("DOM and Assets Integrity", () => {
     assert.ok(DEFAULT_PRESETS.every(p => ["bottom", "center", "top"].includes(p.posY)), "Default presets must use semantic posY values");
   });
 
-  test("all getEl IDs in main.js exist in index.html", () => {
+  test("all getEl IDs across client JS modules exist in index.html", () => {
+    const jsFiles = [
+      jsPath,
+      path.join(root, "client", "ui", "colorPicker.js"),
+      path.join(root, "client", "ui", "fontPicker.js"),
+      path.join(root, "client", "ui", "styleGallery.js"),
+      path.join(root, "client", "ui", "wordEditor.js")
+    ];
     const idRegex = /getEl\(\s*["']([a-zA-Z0-9_-]+)["']\s*\)/g;
-    let match;
     const missing = [];
-    while ((match = idRegex.exec(jsContent)) !== null) {
-      const id = match[1];
-      if (!htmlContent.includes(`id="${id}"`)) {
-        missing.push(id);
+    for (const f of jsFiles) {
+      const content = fs.readFileSync(f, "utf8");
+      let match;
+      while ((match = idRegex.exec(content)) !== null) {
+        const id = match[1];
+        if (!htmlContent.includes(`id="${id}"`)) {
+          missing.push(`${path.basename(f)}:${id}`);
+        }
       }
     }
     assert.deepEqual(missing, [], `Missing element IDs in index.html: ${missing.join(", ")}`);

@@ -82,8 +82,11 @@ function setMgtValue(prop, val, fontVal) {
         var cur = prop.getValue();
         if (typeof cur === "string" && cur.indexOf("textEditValue") !== -1) {
             var obj = JSON.parse(cur);
-            var safeVal = String(val).replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
+            var safeVal = String(val).replace(/\r\n/g, "\r").replace(/\n/g, "\r");
             obj.textEditValue = safeVal;
+            if (obj.fontTextRunLength) {
+                obj.fontTextRunLength = [safeVal.length];
+            }
             if (fontVal) {
                 var cleanFont = String(fontVal).trim();
                 try {
@@ -92,9 +95,6 @@ function setMgtValue(prop, val, fontVal) {
                     if (obj.fonteditinfo) {
                         obj.fonteditinfo.fontEditValue = cleanFont;
                         obj.fonteditinfo.capPropFontEdit = true;
-                    }
-                    if (obj.fontTextRunLength) {
-                        obj.fontTextRunLength = [safeVal.length];
                     }
                 } catch (fErr) {}
             }
@@ -115,7 +115,7 @@ function setMgtValue(prop, val, fontVal) {
         }
     } catch (e) {}
     try {
-        var fallbackVal = String(val).replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
+        var fallbackVal = String(val).replace(/\r\n/g, "\r").replace(/\n/g, "\r");
         prop.setValue(fallbackVal, true);
     } catch (err) {}
 }
@@ -148,12 +148,11 @@ function bisikCalculateSequenceMetrics(seq) {
         metrics.isPortrait = (h > w);
 
         if (metrics.isPortrait) {
+            metrics.baseScale = Math.round((w / 1080) * 100);
             if (w >= 2160) {
                 metrics.profile = "4K Vertical (" + w + "×" + h + " 9:16)";
-                metrics.baseScale = 200;
             } else {
                 metrics.profile = "Vertical (" + w + "×" + h + " 9:16)";
-                metrics.baseScale = 100;
             }
         } else {
             if (h >= 2160) {
@@ -252,6 +251,7 @@ function getSequenceTracksInfo() {
         sequenceId: seqId,
         sequenceName: seq.name,
         resolution: metrics.width + "×" + metrics.height,
+        isPortrait: metrics.isPortrait,
         profile: metrics.profile,
         scalePercent: metrics.scalePercent,
         fps: metrics.fps,
@@ -264,11 +264,11 @@ function bisikFindSequenceByClip(clip) {
     if (!clip || !app || !app.project || !app.project.sequences) return null;
     var pItem = null;
     try { pItem = clip.projectItem; } catch (e) {}
+    if (!pItem) return null;
     var targetName = "";
     var targetNodeId = "";
-    try { if (pItem && pItem.name) targetName = String(pItem.name); } catch (e1) {}
-    try { if (!targetName && clip.name) targetName = String(clip.name); } catch (e2) {}
-    try { if (pItem && pItem.nodeId) targetNodeId = String(pItem.nodeId); } catch (e3) {}
+    try { if (pItem.name) targetName = String(pItem.name); } catch (e1) {}
+    try { if (pItem.nodeId) targetNodeId = String(pItem.nodeId); } catch (e3) {}
 
     for (var s = 0; s < app.project.sequences.numSequences; s++) {
         var cand = app.project.sequences[s];
@@ -287,13 +287,28 @@ function bisikFindSequenceByClip(clip) {
     return null;
 }
 
+function bisikScoreNestedAudioTrack(trkName, trackIndex, totalDur) {
+    var score = Math.min(totalDur, 60) - (trackIndex * 0.01);
+    var lower = String(trkName || "").toLowerCase();
+    if (/dialog|vocal|voice|mic|speech|\bvo\b|talk/.test(lower)) score += 500;
+    if (/music|bgm|sfx|sound fx|ambience|foley/.test(lower)) score -= 400;
+    return score;
+}
+
 function bisikCollectSequenceAudioWindow(seqObj, winStart, winEnd, parentTimelineOffset, parentRatio, outClips, depth) {
     if (!seqObj || !seqObj.audioTracks || depth > 4) return 0;
-    var unresolved = 0;
+    var bestScore = -1e9;
+    var bestClips = null;
+    var bestUnresolved = 0;
+
     for (var a = 0; a < seqObj.audioTracks.numTracks; a++) {
         var trk = seqObj.audioTracks[a];
         if (!trk || !trk.clips) continue;
         try { if (trk.isMuted && trk.isMuted()) continue; } catch (mErr) {}
+
+        var trackClips = [];
+        var trackUnresolved = 0;
+        var trackDur = 0;
 
         for (var i = 0; i < trk.clips.numItems; i++) {
             var c = trk.clips[i];
@@ -322,12 +337,13 @@ function bisikCollectSequenceAudioWindow(seqObj, winStart, winEnd, parentTimelin
             var mappedTlStart = parentTimelineOffset + ((s0 - winStart) / parentRatio);
             var mappedTlEnd = parentTimelineOffset + ((e0 - winStart) / parentRatio);
             var combinedRatio = parentRatio * localRatio;
+            trackDur += Math.max(0, e0 - s0);
 
             var mPath = "";
             try { if (c.projectItem) mPath = c.projectItem.getMediaPath(); } catch (pErr) {}
 
             if (mPath && cOut > cIn) {
-                outClips.push({
+                trackClips.push({
                     mediaPath: mPath,
                     timelineStart: mappedTlStart,
                     timelineEnd: mappedTlEnd,
@@ -338,10 +354,95 @@ function bisikCollectSequenceAudioWindow(seqObj, winStart, winEnd, parentTimelin
             } else {
                 var subSeq = bisikFindSequenceByClip(c);
                 if (subSeq) {
-                    unresolved += bisikCollectSequenceAudioWindow(subSeq, cIn, cOut, mappedTlStart, combinedRatio, outClips, depth + 1);
+                    trackUnresolved += bisikCollectSequenceAudioWindow(subSeq, cIn, cOut, mappedTlStart, combinedRatio, trackClips, depth + 1);
                 } else {
-                    unresolved++;
+                    trackUnresolved++;
                 }
+            }
+        }
+
+        if (trackClips.length > 0 || trackUnresolved > 0) {
+            var trkName = "";
+            try { trkName = trk.name || ""; } catch (tnErr) {}
+            var score = bisikScoreNestedAudioTrack(trkName, a, trackDur);
+            if (trackClips.length === 0) score -= 1000;
+            if (bestClips === null || score > bestScore) {
+                bestScore = score;
+                bestClips = trackClips;
+                bestUnresolved = trackUnresolved;
+            }
+        }
+    }
+
+    if (bestClips) {
+        for (var k = 0; k < bestClips.length; k++) {
+            outClips.push(bestClips[k]);
+        }
+        return bestUnresolved;
+    }
+    return 0;
+}
+
+function bisikCollectTrackClips(track, trackIdx, rangeMode, seqIn, seqOut, clipList) {
+    var unresolved = 0;
+    for (var i = 0; i < track.clips.numItems; i++) {
+        var clip = track.clips[i];
+        if (!clip) continue;
+        try { if (clip.disabled) continue; } catch (disErr) {}
+        if (rangeMode === "selected" && !clip.isSelected()) continue;
+
+        var cStart = clip.start.seconds;
+        var cEnd = clip.end.seconds;
+        var cIn = clip.inPoint.seconds;
+        var cOut = clip.outPoint.seconds;
+
+        var origTimelineDur = cEnd - cStart;
+        var origSourceDur = cOut - cIn;
+        var speedRatio = (origTimelineDur > 0 && origSourceDur > 0) ? (origSourceDur / origTimelineDur) : 1.0;
+
+        if (rangeMode === "inout") {
+            if (cEnd <= seqIn || cStart >= seqOut) continue;
+
+            if (cStart < seqIn) {
+                var startDelta = seqIn - cStart;
+                cIn += (startDelta * speedRatio);
+                cStart = seqIn;
+            }
+            if (cEnd > seqOut) {
+                var endDelta = cEnd - seqOut;
+                cOut -= (endDelta * speedRatio);
+                cEnd = seqOut;
+            }
+        }
+
+        var mediaPath = "";
+        try {
+            if (clip.projectItem) {
+                mediaPath = clip.projectItem.getMediaPath();
+            }
+        } catch (e) {}
+
+        if (mediaPath && cOut > cIn) {
+            clipList.push({
+                mediaPath: mediaPath,
+                timelineStart: cStart,
+                timelineEnd: cEnd,
+                inPoint: cIn,
+                outPoint: cOut,
+                speedRatio: speedRatio,
+                trackIndex: trackIdx
+            });
+        } else {
+            var nestedSeq = bisikFindSequenceByClip(clip);
+            if (nestedSeq && cOut > cIn) {
+                var nestedClips = [];
+                unresolved += bisikCollectSequenceAudioWindow(nestedSeq, cIn, cOut, cStart, speedRatio, nestedClips, 1);
+                for (var nc = 0; nc < nestedClips.length; nc++) {
+                    nestedClips[nc].trackIndex = trackIdx;
+                    clipList.push(nestedClips[nc]);
+                }
+            } else {
+                unresolved++;
             }
         }
     }
@@ -354,11 +455,6 @@ function getTrackAudioClipsByRange(trackIndex, rangeMode) {
         if (!seq) return JSON.stringify({ error: "No active sequence found." });
 
         var tIdx = parseInt(trackIndex, 10);
-        var track = (!isNaN(tIdx) && tIdx >= 0 && tIdx < seq.audioTracks.numTracks) ? seq.audioTracks[tIdx] : null;
-        if (!track || track.clips.numItems === 0) {
-            return JSON.stringify({ error: "Selected audio track is empty." });
-        }
-
         var seqIn = seq.getInPointAsTime().seconds;
         var seqOut = seq.getOutPointAsTime().seconds;
         var hasInOut = (seqIn >= 0 && seqOut > seqIn && seqOut < 86400);
@@ -369,60 +465,23 @@ function getTrackAudioClipsByRange(trackIndex, rangeMode) {
 
         var clipList = [];
         var unsupportedCount = 0;
-        for (var i = 0; i < track.clips.numItems; i++) {
-            var clip = track.clips[i];
-            if (!clip) continue;
-            try { if (clip.disabled) continue; } catch (disErr) {}
-            if (rangeMode === "selected" && !clip.isSelected()) continue;
 
-            var cStart = clip.start.seconds;
-            var cEnd = clip.end.seconds;
-            var cIn = clip.inPoint.seconds;
-            var cOut = clip.outPoint.seconds;
-
-            var origTimelineDur = cEnd - cStart;
-            var origSourceDur = cOut - cIn;
-            var speedRatio = (origTimelineDur > 0 && origSourceDur > 0) ? (origSourceDur / origTimelineDur) : 1.0;
-
-            if (rangeMode === "inout") {
-                if (cEnd <= seqIn || cStart >= seqOut) continue;
-
-                if (cStart < seqIn) {
-                    var startDelta = seqIn - cStart;
-                    cIn += (startDelta * speedRatio);
-                    cStart = seqIn;
-                }
-                if (cEnd > seqOut) {
-                    var endDelta = cEnd - seqOut;
-                    cOut -= (endDelta * speedRatio);
-                    cEnd = seqOut;
-                }
+        if (tIdx === -1) {
+            for (var a = 0; a < seq.audioTracks.numTracks; a++) {
+                var aTrack = seq.audioTracks[a];
+                if (!aTrack || !aTrack.clips || aTrack.clips.numItems === 0) continue;
+                try { if (aTrack.isMuted && aTrack.isMuted()) continue; } catch (mErr) {}
+                unsupportedCount += bisikCollectTrackClips(aTrack, a, rangeMode, seqIn, seqOut, clipList);
             }
-
-            var mediaPath = "";
-            try {
-                if (clip.projectItem) {
-                    mediaPath = clip.projectItem.getMediaPath();
-                }
-            } catch (e) {}
-
-            if (mediaPath && cOut > cIn) {
-                clipList.push({
-                    mediaPath: mediaPath,
-                    timelineStart: cStart,
-                    timelineEnd: cEnd,
-                    inPoint: cIn,
-                    outPoint: cOut,
-                    speedRatio: speedRatio
-                });
-            } else {
-                var nestedSeq = bisikFindSequenceByClip(clip);
-                if (nestedSeq && cOut > cIn) {
-                    unsupportedCount += bisikCollectSequenceAudioWindow(nestedSeq, cIn, cOut, cStart, speedRatio, clipList, 1);
-                } else {
-                    unsupportedCount++;
-                }
+            if (clipList.length === 0 && unsupportedCount === 0) {
+                return JSON.stringify({ error: "All unmuted audio tracks are empty." });
             }
+        } else {
+            var track = (!isNaN(tIdx) && tIdx >= 0 && tIdx < seq.audioTracks.numTracks) ? seq.audioTracks[tIdx] : null;
+            if (!track || track.clips.numItems === 0) {
+                return JSON.stringify({ error: "Selected audio track is empty." });
+            }
+            unsupportedCount += bisikCollectTrackClips(track, tIdx, rangeMode, seqIn, seqOut, clipList);
         }
 
         if (clipList.length === 0) {
@@ -603,7 +662,10 @@ function bisikInsertPayload(payload) {
             }
 
             if (newTrackItem) {
-                try { newTrackItem.name = "bisik_" + (newTrackItem.name || "caption"); } catch (e) {}
+                try {
+                    var rawName = newTrackItem.name || "caption";
+                    newTrackItem.name = (rawName.indexOf("bisik_") === 0) ? rawName : ("bisik_" + rawName);
+                } catch (e) {}
                 try {
                     var endTime = new Time();
                     endTime.ticks = endTicks;
@@ -642,25 +704,26 @@ function bisikInsertPayload(payload) {
                 try {
                     var components = newTrackItem.getMGTComponent();
                     if (components && components.properties.numItems >= 2) {
-                        var textSet = false;
-                        var jsonSet = false;
+                        var textProp = null;
+                        var jsonProp = null;
 
                         for (var p = 0; p < components.properties.numItems; p++) {
                             var prop = components.properties[p];
                             var dName = prop.displayName || "";
 
                             if (dName === "CaptionText") {
-                                setMgtValue(prop, seg.text, seg.font || payload.fontName);
-                                textSet = true;
+                                textProp = prop;
                             } else if (dName === "WordTimingJSON" || dName.indexOf("Timing") !== -1) {
-                                setMgtValue(prop, seg.wordTimingJson);
-                                jsonSet = true;
+                                jsonProp = prop;
                             }
                         }
 
-                        // Fallback if both properties are named "Source Text"
-                        if (!textSet) setMgtValue(components.properties[0], seg.text, seg.font || payload.fontName);
-                        if (!jsonSet) setMgtValue(components.properties[1], seg.wordTimingJson);
+                        // Fallback matching definition.json order across all 21 MOGRTs: [0]=WordTimingJSON, [1]=CaptionText
+                        if (!jsonProp && components.properties.numItems >= 1) jsonProp = components.properties[0];
+                        if (!textProp && components.properties.numItems >= 2) textProp = components.properties[1];
+
+                        if (textProp) setMgtValue(textProp, seg.text, seg.font || payload.fontName);
+                        if (jsonProp) setMgtValue(jsonProp, seg.wordTimingJson);
                     }
                 } catch (mgtErr) {}
                 insertedCount++;
@@ -738,7 +801,7 @@ function bisikRangeHasForeignClip(track, startSec, endSec, ownPrefix) {
     return false;
 }
 
-function bisikPrecheckTarget(videoTrackIndex, startSecOrAudioTrackIndex, endSecOrAudioMode) {
+function bisikPrecheckTarget(videoTrackIndex, startSec, endSec) {
     try {
         var seq = bisikGetActiveSequence();
         if (!seq) return JSON.stringify({ error: "No active sequence found. Please open a sequence timeline in Premiere Pro." });
@@ -748,17 +811,9 @@ function bisikPrecheckTarget(videoTrackIndex, startSecOrAudioTrackIndex, endSecO
             return JSON.stringify({ error: "Target video track index (" + vIdx + ") is invalid for \"" + (seq.name || "active sequence") + "\" (only " + seq.videoTracks.numTracks + " video track). Click Refresh or select an available track." });
         }
 
-        // Legacy audio track bounds check support
-        if (typeof endSecOrAudioMode === "string" && endSecOrAudioMode !== "none") {
-            var aIdx = parseInt(startSecOrAudioTrackIndex, 10);
-            if (isNaN(aIdx) || aIdx < 0 || (seq.audioTracks && aIdx >= seq.audioTracks.numTracks)) {
-                return JSON.stringify({ error: "Target audio track index is invalid." });
-            }
-        }
-
         // Real collision check: verify if video track already contains footage in [startSec, endSec]
-        var sSec = parseFloat(startSecOrAudioTrackIndex);
-        var eSec = parseFloat(endSecOrAudioMode);
+        var sSec = parseFloat(startSec);
+        var eSec = parseFloat(endSec);
         if (!isNaN(sSec) && !isNaN(eSec) && eSec > sSec) {
             var vTrack = seq.videoTracks[vIdx];
             if (vTrack && bisikRangeHasForeignClip(vTrack, sSec, eSec, "bisik_")) {

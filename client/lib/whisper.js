@@ -53,7 +53,7 @@ function resolveExecutable(primaryName, fallbackNames = []) {
       } catch (e) { }
     }
   }
-  return getExecutableName(primaryName);
+  return null;
 }
 
 function getSafeTempRoot() {
@@ -91,6 +91,7 @@ function cleanOldTempDirectories() {
       if (!fs.existsSync(root)) continue;
       const entries = fs.readdirSync(root);
       for (const name of entries) {
+        if (name === "bisik_scratch") continue;
         if (name.startsWith("bisik_job_") || name.startsWith("bisik_payload_") || name.startsWith("bisik_temp") || name.startsWith("bisik_")) {
           const full = path.join(root, name);
           try {
@@ -110,16 +111,20 @@ function terminateProcess(proc) {
   try {
     if (process.platform === "win32") {
       try {
-        execSync(`taskkill /pid ${proc.pid} /T /F`, { stdio: "ignore" });
-      } catch (e) {
-        try { proc.kill(); } catch (e2) { }
-      }
+        proc.kill("SIGTERM");
+      } catch (e) { }
+      const t = setTimeout(() => {
+        try { execSync(`taskkill /pid ${proc.pid} /T /F`, { stdio: "ignore" }); } catch (_) { }
+      }, 1500);
+      if (t.unref) t.unref();
     } else {
       try {
-        proc.kill("SIGKILL");
-      } catch (e) {
-        try { proc.kill("SIGTERM"); } catch (e2) { }
-      }
+        proc.kill("SIGTERM");
+      } catch (e) { }
+      const t = setTimeout(() => {
+        try { proc.kill("SIGKILL"); } catch (_) { }
+      }, 1500);
+      if (t.unref) t.unref();
     }
   } catch (err) { }
 }
@@ -148,22 +153,41 @@ function buildChildEnv() {
 }
 
 let cachedWhisperCaps = null;
+
+function resetWhisperCapabilityCache() {
+  cachedWhisperCaps = null;
+}
+
 function probeWhisperCapabilities(whisperBin, env) {
   if (cachedWhisperCaps) return cachedWhisperCaps;
+  if (!whisperBin) {
+    return {
+      supportsNoPrints: true,
+      supportsPrintProgress: true,
+      supportsMaxContext: true,
+      supportsEntropyThold: false,
+      supportsLogprobThold: false,
+      supportsSplitOnWord: true,
+      supportsMaxLen: true,
+      supportsOutputJsonFull: true,
+      supportsSuppressNst: false,
+      supportsFlashAttn: false,
+      supportsVad: false,
+      isWhisperCpp: true
+    };
+  }
   try {
     let output = "";
-    try {
-      const res = spawnSync(whisperBin, ["--help"], {
-        env: env || process.env,
-        timeout: 5000,
-        windowsHide: true,
-        encoding: "utf8"
-      });
-      output = ((res.stdout || "") + "\n" + (res.stderr || "")).toString();
-    } catch (cmdErr) {
-      if (cmdErr && cmdErr.stdout) output += cmdErr.stdout.toString();
-      if (cmdErr && cmdErr.stderr) output += cmdErr.stderr.toString();
+    const res = spawnSync(whisperBin, ["--help"], {
+      env: env || process.env,
+      timeout: 5000,
+      windowsHide: true,
+      encoding: "utf8"
+    });
+    if (res && res.error) {
+      throw res.error;
     }
+    output = (((res && res.stdout) || "") + "\n" + ((res && res.stderr) || "")).toString();
 
     if (!output || output.trim().length === 0) {
       throw new Error("Empty help output from whisper-cli");
@@ -183,8 +207,10 @@ function probeWhisperCapabilities(whisperBin, env) {
       supportsVad: output.includes("--vad") && output.includes("--vad-model"),
       isWhisperCpp: output.includes("whisper-cli") || output.includes("usage: main") || output.includes("ggml") || output.includes("--model")
     };
+    return cachedWhisperCaps;
   } catch (err) {
-    cachedWhisperCaps = {
+    // Do NOT cache transient probe failures permanently
+    return {
       supportsNoPrints: true,
       supportsPrintProgress: true,
       supportsMaxContext: true,
@@ -199,7 +225,6 @@ function probeWhisperCapabilities(whisperBin, env) {
       isWhisperCpp: true
     };
   }
-  return cachedWhisperCaps;
 }
 
 function getCandidateModelDirs(extRoot) {
@@ -214,8 +239,10 @@ function getCandidateModelDirs(extRoot) {
   ];
 }
 
-function findAvailableWhisperModel(extRoot, lang = "id") {
-  const candidateDirs = getCandidateModelDirs(extRoot);
+const MIN_VALID_MODEL_BYTES = 30 * 1024 * 1024;
+
+function findAvailableWhisperModel(extRoot, lang = "id", overrideDirs = null) {
+  const candidateDirs = Array.isArray(overrideDirs) ? overrideDirs : getCandidateModelDirs(extRoot);
 
   // Prioritize quality models: Turbo -> Large-v3 -> Medium -> Small -> Base -> Tiny
   const preferredFiles = [
@@ -232,7 +259,10 @@ function findAvailableWhisperModel(extRoot, lang = "id") {
       if (lang !== "en" && f.endsWith(".en.bin")) continue;
       const p = path.join(dir, f);
       try {
-        if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
+        if (fs.existsSync(p)) {
+          const st = fs.statSync(p);
+          if (st.isFile() && st.size >= MIN_VALID_MODEL_BYTES) return p;
+        }
       } catch (e) { }
     }
   }
@@ -245,7 +275,12 @@ function findAvailableWhisperModel(extRoot, lang = "id") {
           if (!e.startsWith("ggml-") || !e.endsWith(".bin")) return false;
           if (e.includes("silero")) return false;
           if (lang !== "en" && e.endsWith(".en.bin")) return false;
-          return true;
+          try {
+            const st = fs.statSync(path.join(dir, e));
+            return st.isFile() && st.size >= MIN_VALID_MODEL_BYTES;
+          } catch (_) {
+            return false;
+          }
         });
         if (binFile) return path.join(dir, binFile);
       }
@@ -328,6 +363,8 @@ module.exports = {
   cancelJob,
   buildChildEnv,
   probeWhisperCapabilities,
+  resetWhisperCapabilityCache,
+  MIN_VALID_MODEL_BYTES,
   findAvailableWhisperModel,
   findAvailableVadModel,
   runAsyncProcess

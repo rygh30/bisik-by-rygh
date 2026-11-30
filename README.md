@@ -12,7 +12,7 @@
 [![AI Engine: Whisper.cpp](https://img.shields.io/badge/AI%20Engine-Whisper.cpp%20Local-green?style=flat-square)](https://github.com/ggerganov/whisper.cpp)
 [![Audio: FFmpeg Native](https://img.shields.io/badge/Audio-FFmpeg%2016kHz-orange?style=flat-square)](https://ffmpeg.org/)
 [![Captions: 21 Kinetic MOGRTs](https://img.shields.io/badge/Captions-21%20MOGRT%20Styles-00e5ff?style=flat-square)](#21-kinetic-mogrt-caption-styles)
-[![Tests: 97 Passed](https://img.shields.io/badge/Tests-97%20Passed%20(100%25)-success?style=flat-square)](#developer--test-suite)
+[![Tests: 110 Passed](https://img.shields.io/badge/Tests-110%20Passed%20(100%25)-success?style=flat-square)](#developer--test-suite)
 [![License: Commercial](https://img.shields.io/badge/License-EULA%20Commercial-brightgreen?style=flat-square)](docs/EULA.md)
 
 ---
@@ -65,19 +65,19 @@
 Visit the [Releases](https://github.com/rygh30/bisik-by-rygh/releases) page to download the latest pre-packaged installer bundle for your operating system:
 
 ### macOS Apple Silicon (M1/M2/M3/M4)
-Download `bisik_by_rygh_macOS_v1.1.1.zip`:
+Download `bisik_by_rygh_macOS_v1.2.0.zip`:
 1. **Double-click** `1_Install_Bisik_Extension.pkg` and complete the installer wizard.
 2. **Double-click** `2_Setup_AI_Engine.command` to automatically configure Homebrew, FFmpeg, Whisper CLI, and speech models.
 3. Launch Adobe Premiere Pro and open: `Window > Extensions > bisik by rygh`.
 
 ### macOS Intel (Core i5/i7/i9/Xeon — No Homebrew Required)
-Download `bisik_by_rygh_macOS_Intel_v1.1.1.zip`:
+Download `bisik_by_rygh_macOS_Intel_v1.2.0.zip`:
 1. **Double-click** `1_Install_Bisik_Extension.pkg` and complete the installer wizard.
 2. **Double-click** `2_Setup_AI_Engine.command` (precompiled standalone `whisper-cli` is included; portable FFmpeg and models are configured automatically without root permissions).
 3. Launch Adobe Premiere Pro and open: `Window > Extensions > bisik by rygh`.
 
 ### Windows (10 / 11 64-bit)
-Download `bisik_by_rygh_Windows_v1.1.1.zip`:
+Download `bisik_by_rygh_Windows_v1.2.0.zip`:
 1. **Double-click** `1_Install_Extension.bat` to automatically install the signed `.zxp` extension and configure CEP debug mode.
    *(Alternative: drag-and-drop `bisik_by_rygh.zxp` into [ZXP Installer](https://zxpinstaller.com/)).*
 2. **Double-click** `2_Setup_AI_Engine.bat` to automatically download and configure FFmpeg, Whisper CLI, and your selected AI speech model.
@@ -119,7 +119,7 @@ The project includes an extensive automated test suite covering audio processing
 git clone https://github.com/rygh30/bisik-by-rygh.git
 cd bisik-by-rygh
 
-# Run full automated test suite (97 tests, 27 suites — 100% pass)
+# Run full automated test suite (110 tests, 27 suites — 100% pass)
 npm test
 
 # Build macOS Apple Silicon Distribution ZIP bundle (.pkg + .command)

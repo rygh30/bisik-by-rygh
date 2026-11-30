@@ -31,20 +31,42 @@ function parseSrtTime(timeStr) {
   return parseFloat(parts[0]) * 3600 + parseFloat(parts[1]) * 60 + parseFloat(parts[2]);
 }
 
-function secondsToTimecode(seconds, fps = 25) {
-  const safeSec = Math.max(0, Number(seconds) || 0);
-  const nominalFps = Math.max(1, Math.round(fps));
-  const totalFrames = Math.round(safeSec * nominalFps);
-
+function formatTimecodeFrames(totalFrames, nominalFps, sep = ":") {
+  const pad = (n) => String(n).padStart(2, "0");
   const frames = totalFrames % nominalFps;
   const totalSeconds = Math.floor(totalFrames / nominalFps);
   const secs = totalSeconds % 60;
   const totalMinutes = Math.floor(totalSeconds / 60);
   const mins = totalMinutes % 60;
   const hours = Math.floor(totalMinutes / 60);
+  return `${pad(hours)}:${pad(mins)}:${pad(secs)}${sep}${pad(frames)}`;
+}
 
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${pad(hours)}:${pad(mins)}:${pad(secs)}:${pad(frames)}`;
+function secondsToTimecode(seconds, fps = 25) {
+  const safeSec = Math.max(0, Number(seconds) || 0);
+
+  // Drop-frame timecode for 29.97 (30000/1001) and 59.94 (60000/1001)
+  if (Math.abs(fps - 29.97) < 0.05 || Math.abs(fps - 59.94) < 0.05) {
+    const is60 = Math.abs(fps - 59.94) < 0.05;
+    const nominalFps = is60 ? 60 : 30;
+    const dropFrames = is60 ? 4 : 2;
+    const exactRate = is60 ? (60000 / 1001) : (30000 / 1001);
+    const totalFrames = Math.round(safeSec * exactRate);
+    const framesPer10Min = nominalFps * 60 * 10 - dropFrames * 9;
+    const framesPerMin = nominalFps * 60 - dropFrames;
+    const d = Math.floor(totalFrames / framesPer10Min);
+    const m = totalFrames % framesPer10Min;
+    const adjusted = totalFrames + dropFrames * 9 * d + (m > dropFrames ? dropFrames * Math.floor((m - dropFrames) / framesPerMin) : 0);
+    return formatTimecodeFrames(adjusted, nominalFps, ";");
+  }
+
+  // Exact 23.976 (24000/1001) non-drop-frame timecode
+  if (Math.abs(fps - 23.976) < 0.05) {
+    return formatTimecodeFrames(Math.round(safeSec * (24000 / 1001)), 24, ":");
+  }
+
+  const nominalFps = Math.max(1, Math.round(fps));
+  return formatTimecodeFrames(Math.round(safeSec * nominalFps), nominalFps, ":");
 }
 
 function timecodeToSeconds(tcString, fps = 25) {
@@ -84,10 +106,17 @@ function hexToNormalizedFloatRgb(hex) {
   return [r, g, b];
 }
 
+const INDONESIAN_NOMINAL_UNITS = new Set([
+  "ribu", "juta", "miliar", "milyar", "triliun", "persen"
+]);
+
 function autoDetectKeyword(word) {
-  const clean = word.toLowerCase().replace(/[^a-z0-9%$Rp]/gi, "");
-  if (!clean) return false;
-  return /[0-9%$]/.test(clean) || clean.startsWith("rp");
+  const raw = String(word || "").trim();
+  if (!raw) return false;
+  if (/(\d|%|\$|€|£|¥)/.test(raw)) return true;
+  if (/^(rp\.?\d*|idr|usd)\b/i.test(raw)) return true;
+  const cleanAlpha = raw.toLowerCase().replace(/[^a-z]/g, "");
+  return INDONESIAN_NOMINAL_UNITS.has(cleanAlpha);
 }
 
 function readWavDurationSec(filePath) {
@@ -225,8 +254,21 @@ function reconstructFullWords(tokens) {
   return words;
 }
 
-function filterFillerWords(words) {
+const INDONESIAN_REDUPLICATION_WHITELIST = new Set([
+  "sama", "hati", "pelan", "jalan", "tiba", "jangan", "lama", "macam", "masing",
+  "rata", "kira", "kadang", "benar", "betul", "sering", "banyak", "sedikit",
+  "diam", "siap", "baik", "cepat", "dekat", "jauh", "pagi", "malam", "hari",
+  "tahun", "bulan", "orang", "anak", "teman", "kata", "pura", "sia", "ragu",
+  "malu", "takut", "main", "cari", "tanya", "lihat", "dengar", "coba", "ulang"
+]);
+
+function filterFillerWords(words, options = {}) {
   if (!Array.isArray(words) || words.length === 0) return [];
+
+  const opts = options && typeof options === "object" ? options : {};
+  const removeFillers = opts.removeFillers !== undefined ? Boolean(opts.removeFillers) : true;
+  const removeStutters = opts.removeStutters !== undefined ? Boolean(opts.removeStutters) : false;
+  const lang = String(opts.lang || "id").toLowerCase();
 
   const fillers = new Set([
     "um", "umm", "ummm", "uh", "uhh", "uhhh", "er", "erm", "ah", "ahh", "ahhh",
@@ -242,14 +284,28 @@ function filterFillerWords(words) {
     const w = words[i];
     const norm = normalize(w.text);
 
-    if (fillers.has(norm)) continue;
-    if (isBracketNoise(w.text)) continue;
+    if (removeFillers) {
+      if (fillers.has(norm)) continue;
+      if (isBracketNoise(w.text)) continue;
+    }
 
-    if (filtered.length > 0) {
+    if (removeStutters && filtered.length > 0) {
       const prev = filtered[filtered.length - 1];
       const prevNorm = normalize(prev.text);
-      if (norm && norm === prevNorm && Math.abs(w.start - prev.end) < 0.65) {
-        continue;
+      if (norm && norm === prevNorm) {
+        const gap = w.start - prev.end;
+        const prevDur = (prev.end || 0) - (prev.start || 0);
+        const curDur = (w.end || 0) - (w.start || 0);
+        if (lang === "id" || lang === "auto") {
+          const isWhitelisted = INDONESIAN_REDUPLICATION_WHITELIST.has(norm);
+          const hasNormalDuration = prevDur >= 0.18 && curDur >= 0.18;
+          const isTrueStutter = prevDur < 0.16 && curDur < 0.16 && gap >= -0.05 && gap < 0.12;
+          if (!isWhitelisted && !hasNormalDuration && isTrueStutter) {
+            continue;
+          }
+        } else if (prevDur < 0.16 && curDur < 0.16 && gap >= -0.05 && gap < 0.12) {
+          continue;
+        }
       }
     }
 
@@ -383,7 +439,7 @@ function buildWordChunks(customWords, customOptions = {}) {
     ? customOptions.isDualLine
     : (docEl("chkDualLine") ? docEl("chkDualLine").checked : false);
 
-  const maxCpl = customOptions.maxCpl || 34;
+  const maxCpl = customOptions.maxCpl || (customOptions.isPortrait ? 24 : 34);
 
   const uiWords = docEl("wordsPerClip")
     ? parseInt(docEl("wordsPerClip").value, 10) || 0
@@ -528,6 +584,22 @@ function analyzeTranscriptQC(customWords, customOptions) {
   return { chunks, totalIssues, wordWarnings };
 }
 
+function computeCaptionClipRange(chunkWords, nextChunkWords, prevEnd = 0, acousticLeadSec = 0.06) {
+  const rawStart = Math.max(0, chunkWords[0].start - acousticLeadSec);
+  const clipStartSec = Math.max(prevEnd, rawStart);
+  const nextStart = (nextChunkWords && nextChunkWords[0])
+    ? Math.max(0, nextChunkWords[0].start - acousticLeadSec)
+    : Infinity;
+
+  const naturalEnd = chunkWords[chunkWords.length - 1].end;
+  let clipEndSec = Math.max(naturalEnd, clipStartSec + MIN_CLIP_DURATION_SEC);
+  if (clipEndSec >= nextStart) {
+    const gapEnd = nextStart - 0.03;
+    clipEndSec = gapEnd > clipStartSec + 0.04 ? gapEnd : Math.max(clipStartSec + 0.04, nextStart);
+  }
+  return { clipStartSec, clipEndSec };
+}
+
 module.exports = {
   ADOBE_TICKS_PER_SECOND,
   MIN_CLIP_DURATION_SEC,
@@ -544,10 +616,12 @@ module.exports = {
   mapMasterToTimeline,
   splitWordAtSpaces,
   reconstructFullWords,
+  INDONESIAN_REDUPLICATION_WHITELIST,
   filterFillerWords,
   validateTranscriptWords,
   findActiveWordIndex,
   measureWordInputWidth,
   buildWordChunks,
-  analyzeTranscriptQC
+  analyzeTranscriptQC,
+  computeCaptionClipRange
 };

@@ -5,26 +5,29 @@ $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Continue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-# Helper function: High-speed download with native curl.exe or Invoke-WebRequest (No slow blue progress bar)
+# Helper function: High-speed resumable atomic download with native curl.exe or Invoke-WebRequest
 function Download-FileFast {
     param (
         [string]$Url,
         [string]$DestinationPath
     )
+    $partPath = "$DestinationPath.part"
     $downloadSuccess = $false
-    
-    # Prefer native curl.exe (standard in Windows 10/11) with clean 1-line progress bar
+
     if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe -fL --progress-bar -o $DestinationPath $Url
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $DestinationPath) -and ((Get-Item $DestinationPath).Length -gt 0)) {
+        & curl.exe -fL -C - --retry 3 --retry-delay 2 --progress-bar -o $partPath $Url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $partPath) -and ((Get-Item $partPath).Length -gt 0)) {
+            Move-Item -Path $partPath -Destination $DestinationPath -Force
             $downloadSuccess = $true
         }
     }
-    
-    # Fallback to Invoke-WebRequest without slow GUI progress bar
+
     if (-not $downloadSuccess) {
         $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest -Uri $Url -OutFile $DestinationPath -UseBasicParsing
+        Invoke-WebRequest -Uri $Url -OutFile $partPath -UseBasicParsing
+        if ((Test-Path $partPath) -and ((Get-Item $partPath).Length -gt 0)) {
+            Move-Item -Path $partPath -Destination $DestinationPath -Force
+        }
     }
 }
 
@@ -171,7 +174,8 @@ Write-Host "---------------------------------------------------------------" -Fo
 Write-Host "[3/3] CHECKING WHISPER AI SPEECH MODELS..." -ForegroundColor Yellow
 Write-Host "---------------------------------------------------------------" -ForegroundColor DarkGray
 
-$existingModels = Get-ChildItem -Path $modelDir -Filter "*.bin" -ErrorAction SilentlyContinue
+Get-ChildItem -Path $modelDir -Filter "ggml-*.bin" -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*silero*" -and $_.Length -lt 30MB } | Remove-Item -Force -ErrorAction SilentlyContinue
+$existingModels = Get-ChildItem -Path $modelDir -Filter "*.bin" -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*silero*" }
 if ($existingModels.Count -gt 0) {
     Write-Host "[OK] Found existing speech model(s) in $modelDir :" -ForegroundColor Green
     foreach ($m in $existingModels) {
@@ -234,6 +238,20 @@ if ($proceedModel) {
         }
     } else {
         Write-Host "[INFO] Skipping model download. Please place your *.bin model into: $modelDir" -ForegroundColor Cyan
+    }
+}
+
+$vadModelPath = Join-Path $modelDir "ggml-silero-v5.1.2.bin"
+if (!(Test-Path $vadModelPath)) {
+    Write-Host ""
+    $ansVad = Read-Host "Download Silero VAD model (~860 KB) to reduce silence hallucinations? [Y/n] (Default: Y)"
+    if ([string]::IsNullOrWhiteSpace($ansVad) -or $ansVad -match '^[Yy]$') {
+        try {
+            Download-FileFast -Url "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin" -DestinationPath $vadModelPath
+            Write-Host "[OK] Silero VAD downloaded to: $vadModelPath" -ForegroundColor Green
+        } catch {
+            Write-Host "[WARNING] Silero VAD download failed (optional)." -ForegroundColor Yellow
+        }
     }
 }
 

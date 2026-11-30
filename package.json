@@ -1,7 +1,7 @@
 {
   "name": "bisik",
-  "version": "1.1.1",
-  "description": "bisik by rygh - 20 Modern Caption Presets for Premiere Pro",
+  "version": "1.2.0",
+  "description": "bisik by rygh - 21 Modern Caption Presets for Premiere Pro",
   "main": "client/main.js",
   "scripts": {
     "test": "node --test tests/*.test.js",

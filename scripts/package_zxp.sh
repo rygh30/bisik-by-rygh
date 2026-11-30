@@ -37,15 +37,15 @@ echo "Staging production files for bisik by rygh..."
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
-# Copy ONLY production assets (NOTE: .debug is strictly excluded)
+# Copy ONLY production assets (NOTE: .debug, legacy_mogrts, sfx, and package.json are excluded)
 cp -R "$PROJECT_DIR/CSXS" "$STAGE_DIR/"
 cp -R "$PROJECT_DIR/client" "$STAGE_DIR/"
 cp -R "$PROJECT_DIR/host" "$STAGE_DIR/"
 cp -R "$PROJECT_DIR/assets" "$STAGE_DIR/"
-cp "$PROJECT_DIR/package.json" "$STAGE_DIR/"
+rm -rf "$STAGE_DIR/assets/legacy_mogrts" "$STAGE_DIR/assets/sfx"
 
 # Strip OS metadata
-find "$STAGE_DIR" \( -name ".DS_Store" -o -name "Thumbs.db" -o -name "__MACOSX" \) -prune -exec rm -rf {} +
+find "$STAGE_DIR" \( -name ".DS_Store" -o -name "Thumbs.db" -o -name "__MACOSX" -o -name "._*" \) -prune -exec rm -rf {} +
 
 if [ ! -f "$CERT_FILE" ]; then
   if [ -z "$BISIK_CERT_PASS" ]; then

@@ -1,5 +1,8 @@
 // client/lib/presets.js
-// Schema-driven animation styles, swatches, legacy migration, and default presets
+// Single-source preset loader from assets/caption-presets.json, swatches, and legacy migrations
+
+const fs = require("fs");
+const path = require("path");
 
 const LEGACY_STYLE_MAP = {
   "bisik_Netflix_Cinema.mogrt": "bisik_clean-cut.mogrt",
@@ -24,6 +27,16 @@ function migrateStyleName(styleName) {
   if (!styleName) return "bisik_clean-cut.mogrt";
   if (LEGACY_STYLE_MAP[styleName]) return LEGACY_STYLE_MAP[styleName];
   return styleName;
+}
+
+const LEGACY_FONT_MAP = {
+  "PlayfairDisplay-Bold": "Georgia-Bold",
+  "Cinzel-Bold": "TimesNewRomanPS-BoldMT"
+};
+
+function migrateFontName(fontName) {
+  if (!fontName) return fontName;
+  return LEGACY_FONT_MAP[fontName] || fontName;
 }
 
 /**
@@ -56,331 +69,135 @@ const SPECTRUM_SWATCHES = [
   { name: "White", fullName: "Pure White", hex: "#ffffff", rgb: [1.0, 1.0, 1.0] }
 ];
 
-const BISIK_ANIMATION_STYLES = [
-  // 1. CALM (6 Presets)
-  {
-    id: "clean-cut",
-    mogrt: "bisik_clean-cut.mogrt",
-    name: "Clean Cut",
-    title: "Clean Cut",
-    category: "calm",
-    cssClass: "anim-clean-cut",
-    previewHtml: '“I know what we have to do now.”',
-    description: "Tanpa animasi. Muncul dan hilang langsung, gaya caption film.",
-    heavy: false,
-    requiresWordTiming: false,
-    isDefault: true,
-    favorite: true
-  },
-  {
-    id: "soft-fade",
-    mogrt: "bisik_soft-fade.mogrt",
-    name: "Soft Fade",
-    title: "Soft Fade",
-    category: "calm",
-    cssClass: "anim-soft-fade",
-    previewHtml: 'quiet <span class="aw">cinematic</span> voice',
-    description: "Fade in dan fade out halus.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: true
-  },
-  {
-    id: "rise-fade",
-    mogrt: "bisik_rise-fade.mogrt",
-    name: "Rise & Fade",
-    title: "Rise & Fade",
-    category: "calm",
-    cssClass: "anim-rise-fade",
-    previewHtml: 'smooth <span class="aw">rising</span> voice',
-    description: "Naik sedikit sambil fade in.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "blur-focus",
-    mogrt: "bisik_blur-focus.mogrt",
-    name: "Blur Focus",
-    title: "Blur Focus",
-    category: "calm",
-    cssClass: "anim-blur-focus",
-    previewHtml: 'from blur to <span class="aw">sharp</span>',
-    description: "Dari blur ke tajam sambil fade in (Heavy di 4K).",
-    heavy: true,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "slow-drift",
-    mogrt: "bisik_slow-drift.mogrt",
-    name: "Slow Drift",
-    title: "Slow Drift",
-    category: "calm",
-    cssClass: "anim-slow-drift",
-    previewHtml: 'gentle <span class="aw">panoramic</span> scale',
-    description: "Zoom sangat pelan sepanjang durasi caption.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "tracking-settle",
-    mogrt: "bisik_tracking-settle.mogrt",
-    name: "Tracking Settle",
-    title: "Tracking Settle",
-    category: "calm",
-    cssClass: "anim-tracking-settle",
-    previewHtml: 'modern <span class="aw">spaced</span> letters',
-    description: "Jarak antar huruf melebar lalu merapat ke normal.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
+// UI-only preview metadata separated from assets/caption-presets.json schema
+const STYLE_UI_META = {
+  "clean-cut": { previewParts: ["“I know what we have to do now.”"], previewHtml: "“I know what we have to do now.”", favorite: true },
+  "soft-fade": { previewParts: ["quiet ", { accent: "cinematic" }, " voice"], previewHtml: 'quiet <span class="aw">cinematic</span> voice', favorite: true },
+  "rise-fade": { previewParts: ["smooth ", { accent: "rising" }, " voice"], previewHtml: 'smooth <span class="aw">rising</span> voice', favorite: false },
+  "blur-focus": { previewParts: ["from blur to ", { accent: "sharp" }], previewHtml: 'from blur to <span class="aw">sharp</span>', favorite: false },
+  "slow-drift": { previewParts: ["gentle ", { accent: "panoramic" }, " scale"], previewHtml: 'gentle <span class="aw">panoramic</span> scale', favorite: false },
+  "tracking-settle": { previewParts: ["modern ", { accent: "spaced" }, " letters"], previewHtml: 'modern <span class="aw">spaced</span> letters', favorite: false },
+  "word-reveal": { previewParts: ["words appear ", { accent: "as spoken" }], previewHtml: 'words appear <span class="aw">as spoken</span>', favorite: true },
+  "karaoke-fill": { previewParts: ["edit faster in ", { accent: "Premiere" }], previewHtml: 'edit faster in <span class="aw">Premiere</span>', favorite: true },
+  "active-highlight": { previewParts: ["spoken words ", { accent: "stand out" }], previewHtml: 'spoken words <span class="aw">stand out</span>', favorite: true },
+  "highlight-box": { previewParts: ["follow the ", { accent: "active" }, " box"], previewHtml: 'follow the <span class="aw">active</span> box', favorite: true },
+  "underline-sweep": { previewParts: ["clean ", { accent: "underlined" }, " words"], previewHtml: 'clean <span class="aw">underlined</span> words', favorite: false },
+  "scale-focus": { previewParts: ["focus on the ", { accent: "active" }, " word"], previewHtml: 'focus on the <span class="aw">active</span> word', favorite: false },
+  "pop-bounce": { previewParts: ["high energy ", { accent: "punchy" }, " pop"], previewHtml: 'high energy <span class="aw">punchy</span> pop', favorite: true },
+  "spring-rise": { previewParts: ["elastic ", { accent: "spring" }, " bounce"], previewHtml: 'elastic <span class="aw">spring</span> bounce', favorite: true },
+  "typewriter": { previewParts: ["DOCUMENT: ", { accent: "CLASSIFIED|" }], previewHtml: 'DOCUMENT: <span class="aw">CLASSIFIED|</span>', favorite: false },
+  "mask-slide": { previewParts: ["lines slide ", { accent: "from bottom" }], previewHtml: 'lines slide <span class="aw">from bottom</span>', favorite: false },
+  "wave-in": { previewParts: ["gentle ", { accent: "flowing" }, " ripple"], previewHtml: 'gentle <span class="aw">flowing</span> ripple', favorite: false },
+  "soft-glitch": { previewParts: ["subtle ", { accent: "RGB split" }, " glitch"], previewHtml: 'subtle <span class="aw">RGB split</span> glitch', favorite: false },
+  "box-wipe": { previewParts: [{ accent: "translucent" }, " contrast box"], previewHtml: '<span class="aw">translucent</span> contrast box', favorite: false },
+  "line-roll": { previewParts: ["seamless ", { accent: "rolling" }, " lines"], previewHtml: 'seamless <span class="aw">rolling</span> lines', favorite: false },
+  "keyword-accent": { previewParts: ["special words ", { accent: "accented" }], previewHtml: 'special words <span class="aw">accented</span>', favorite: false }
+};
 
-  // 2. WORD (6 Presets)
-  {
-    id: "word-reveal",
-    mogrt: "bisik_word-reveal.mogrt",
-    name: "Word Reveal",
-    title: "Word Reveal",
-    category: "word",
-    cssClass: "anim-word-reveal",
-    previewHtml: 'words appear <span class="aw">as spoken</span>',
-    description: "Kata muncul satu per satu sesuai ucapan.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "karaoke-fill",
-    mogrt: "bisik_karaoke-fill.mogrt",
-    name: "Karaoke Fill",
-    title: "Karaoke Fill",
-    category: "word",
-    cssClass: "anim-karaoke-fill",
-    previewHtml: 'edit faster in <span class="aw">Premiere</span>',
-    description: "Warna mengisi dari kiri ke kanan mengikuti kata aktif.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "active-highlight",
-    mogrt: "bisik_active-highlight.mogrt",
-    name: "Active Highlight",
-    title: "Active Highlight",
-    category: "word",
-    cssClass: "anim-active-highlight",
-    previewHtml: 'spoken words <span class="aw">stand out</span>',
-    description: "Kata aktif putih penuh, kata lain redup.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "highlight-box",
-    mogrt: "bisik_highlight-box.mogrt",
-    name: "Highlight Box",
-    title: "Highlight Box",
-    category: "word",
-    cssClass: "anim-highlight-box",
-    previewHtml: 'follow the <span class="aw">active</span> box',
-    description: "Kotak berwarna bergeser di belakang kata aktif.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "underline-sweep",
-    mogrt: "bisik_underline-sweep.mogrt",
-    name: "Underline Sweep",
-    title: "Underline Sweep",
-    category: "word",
-    cssClass: "anim-underline-sweep",
-    previewHtml: 'clean <span class="aw">underlined</span> words',
-    description: "Garis bawah menyapu mengikuti kata aktif.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: false
-  },
-  {
-    id: "scale-focus",
-    mogrt: "bisik_scale-focus.mogrt",
-    name: "Scale Focus",
-    title: "Scale Focus",
-    category: "word",
-    cssClass: "anim-scale-focus",
-    previewHtml: 'focus on the <span class="aw">active</span> word',
-    description: "Kata aktif membesar 110%, kata lain redup.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: false
-  },
-
-  // 3. DYNAMIC (6 Presets)
-  {
-    id: "pop-bounce",
-    mogrt: "bisik_pop-bounce.mogrt",
-    name: "Pop Bounce",
-    title: "Pop Bounce",
-    category: "dynamic",
-    cssClass: "anim-pop-bounce",
-    previewHtml: 'high energy <span class="aw">punchy</span> pop',
-    description: "Tiap kata muncul dengan overshoot kecil.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: true
-  },
-  {
-    id: "spring-rise",
-    mogrt: "bisik_spring-rise.mogrt",
-    name: "Spring Rise",
-    title: "Spring Rise",
-    category: "dynamic",
-    cssClass: "anim-spring-rise",
-    previewHtml: 'elastic <span class="aw">spring</span> bounce',
-    description: "Animasi pegas elastis memantul naik secara dinamis.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: true
-  },
-  {
-    id: "typewriter",
-    mogrt: "bisik_typewriter.mogrt",
-    name: "Typewriter",
-    title: "Typewriter",
-    category: "dynamic",
-    cssClass: "anim-typewriter",
-    previewHtml: 'DOCUMENT: <span class="aw">CLASSIFIED|</span>',
-    description: "Huruf muncul berurutan, kursor opsional.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "mask-slide",
-    mogrt: "bisik_mask-slide.mogrt",
-    name: "Mask Slide",
-    title: "Mask Slide",
-    category: "dynamic",
-    cssClass: "anim-mask-slide",
-    previewHtml: 'lines slide <span class="aw">from bottom</span>',
-    description: "Teks terungkap dari bawah lewat mask per baris.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "wave-in",
-    mogrt: "bisik_wave-in.mogrt",
-    name: "Wave In",
-    title: "Wave In",
-    category: "dynamic",
-    cssClass: "anim-wave-in",
-    previewHtml: 'gentle <span class="aw">flowing</span> ripple',
-    description: "Huruf naik-turun ringan seperti gelombang saat masuk.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "soft-glitch",
-    mogrt: "bisik_soft-glitch.mogrt",
-    name: "Soft Glitch",
-    title: "Soft Glitch",
-    category: "dynamic",
-    cssClass: "anim-soft-glitch",
-    previewHtml: 'subtle <span class="aw">RGB split</span> glitch',
-    description: "RGB split singkat di awal, lalu stabil (Heavy di 4K).",
-    heavy: true,
-    requiresWordTiming: false,
-    favorite: false
-  },
-
-  // 4. STYLE (3 Presets)
-  {
-    id: "box-wipe",
-    mogrt: "bisik_box-wipe.mogrt",
-    name: "Box Wipe",
-    title: "Box Wipe",
-    category: "style",
-    cssClass: "anim-box-wipe",
-    previewHtml: '<span class="aw">translucent</span> contrast box',
-    description: "Kotak semi-transparan melebar dulu, lalu teks muncul (Heavy).",
-    heavy: true,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "line-roll",
-    mogrt: "bisik_line-roll.mogrt",
-    name: "Line Roll",
-    title: "Line Roll",
-    category: "style",
-    cssClass: "anim-line-roll",
-    previewHtml: 'seamless <span class="aw">rolling</span> lines',
-    description: "Baris lama naik keluar, baris baru masuk dari bawah.",
-    heavy: false,
-    requiresWordTiming: false,
-    favorite: false
-  },
-  {
-    id: "keyword-accent",
-    mogrt: "bisik_keyword-accent.mogrt",
-    name: "Keyword Accent",
-    title: "Keyword Accent",
-    category: "style",
-    cssClass: "anim-keyword-accent",
-    previewHtml: 'special words <span class="aw">accented</span>',
-    description: "Angka, nama, atau kata kunci otomatis berwarna aksen.",
-    heavy: false,
-    requiresWordTiming: true,
-    favorite: false
-  }
+const FALLBACK_PRESET_DEFS = [
+  { id: "clean-cut", name: "Clean Cut", group: "calm", description: "Tanpa animasi. Muncul dan hilang langsung, gaya caption film.", heavy: false, requiresWordTiming: false, isDefault: true },
+  { id: "soft-fade", name: "Soft Fade", group: "calm", description: "Fade in dan fade out halus.", heavy: false, requiresWordTiming: false },
+  { id: "rise-fade", name: "Rise & Fade", group: "calm", description: "Naik sedikit sambil fade in.", heavy: false, requiresWordTiming: false },
+  { id: "blur-focus", name: "Blur Focus", group: "calm", description: "Dari blur ke tajam sambil fade in.", heavy: true, requiresWordTiming: false },
+  { id: "slow-drift", name: "Slow Drift", group: "calm", description: "Zoom sangat pelan sepanjang durasi caption.", heavy: false, requiresWordTiming: false },
+  { id: "tracking-settle", name: "Tracking Settle", group: "calm", description: "Jarak antar huruf melebar lalu merapat ke normal.", heavy: false, requiresWordTiming: false },
+  { id: "word-reveal", name: "Word Reveal", group: "word", description: "Kata muncul satu per satu sesuai ucapan.", heavy: false, requiresWordTiming: true },
+  { id: "karaoke-fill", name: "Karaoke Fill", group: "word", description: "Warna mengisi dari kiri ke kanan mengikuti kata aktif.", heavy: false, requiresWordTiming: true },
+  { id: "active-highlight", name: "Active Highlight", group: "word", description: "Kata aktif putih penuh, kata lain redup.", heavy: false, requiresWordTiming: true },
+  { id: "highlight-box", name: "Highlight Box", group: "word", description: "Kotak berwarna bergeser di belakang kata aktif.", heavy: false, requiresWordTiming: true },
+  { id: "underline-sweep", name: "Underline Sweep", group: "word", description: "Garis bawah menyapu mengikuti kata aktif.", heavy: false, requiresWordTiming: true },
+  { id: "scale-focus", name: "Scale Focus", group: "word", description: "Kata aktif membesar 110%, kata lain redup.", heavy: false, requiresWordTiming: true },
+  { id: "pop-bounce", name: "Pop Bounce", group: "dynamic", description: "Tiap kata muncul dengan overshoot kecil.", heavy: false, requiresWordTiming: true },
+  { id: "spring-rise", name: "Spring Rise", group: "dynamic", description: "Animasi pegas elastis memantul naik secara dinamis.", heavy: false, requiresWordTiming: false },
+  { id: "typewriter", name: "Typewriter", group: "dynamic", description: "Huruf muncul berurutan, kursor opsional.", heavy: false, requiresWordTiming: false },
+  { id: "mask-slide", name: "Mask Slide", group: "dynamic", description: "Teks terungkap dari bawah lewat mask per baris.", heavy: false, requiresWordTiming: false },
+  { id: "wave-in", name: "Wave In", group: "dynamic", description: "Huruf naik-turun ringan seperti gelombang saat masuk.", heavy: false, requiresWordTiming: false },
+  { id: "soft-glitch", name: "Soft Glitch", group: "dynamic", description: "RGB split singkat di awal, lalu stabil.", heavy: true, requiresWordTiming: false },
+  { id: "box-wipe", name: "Box Wipe", group: "style", description: "Kotak semi-transparan melebar dulu, lalu teks muncul.", heavy: true, requiresWordTiming: false },
+  { id: "line-roll", name: "Line Roll", group: "style", description: "Baris lama naik keluar, baris baru masuk dari bawah.", heavy: false, requiresWordTiming: false },
+  { id: "keyword-accent", name: "Keyword Accent", group: "style", description: "Angka, nama, atau kata kunci otomatis berwarna aksen dengan pulse kecil.", heavy: false, requiresWordTiming: true }
 ];
+
+function loadPresetsSchema() {
+  const candidates = [
+    path.join(__dirname, "..", "..", "assets", "caption-presets.json"),
+    path.join(process.cwd(), "assets", "caption-presets.json")
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+        if (parsed && Array.isArray(parsed.presets) && parsed.presets.length > 0) {
+          return parsed;
+        }
+      }
+    } catch (_) { }
+  }
+  return { schemaVersion: "1.0.0", presets: FALLBACK_PRESET_DEFS };
+}
+
+const PRESET_SCHEMA = loadPresetsSchema();
+
+const BISIK_ANIMATION_STYLES = PRESET_SCHEMA.presets.map((p) => {
+  const ui = STYLE_UI_META[p.id] || {};
+  return {
+    id: p.id,
+    mogrt: `bisik_${p.id}.mogrt`,
+    name: p.name,
+    title: p.name,
+    category: p.group || "calm",
+    cssClass: `anim-${p.id}`,
+    previewParts: ui.previewParts || [p.name],
+    previewHtml: ui.previewHtml || p.name,
+    description: p.description || "",
+    heavy: Boolean(p.heavy),
+    requiresWordTiming: Boolean(p.requiresWordTiming),
+    isDefault: Boolean(p.isDefault),
+    favorite: Boolean(ui.favorite)
+  };
+});
 
 const DEFAULT_PRESETS = [
   {
-    name: "Clean Cut • Natural White",
+    name: "Clean Cut • Pure White",
     style: "bisik_clean-cut.mogrt",
     font: "Inter-Medium",
     wordsPerClip: 4,
     highlightMode: "off",
-    highlightColor: "#FFD60A",
+    highlightColor: "#FFFFFF",
     posY: "bottom",
     scale: 100,
     dualLine: false
   },
   {
-    name: "Soft Fade • Cerulean",
+    name: "Soft Fade • Electric Cyan",
     style: "bisik_soft-fade.mogrt",
     font: "Roboto-Medium",
     wordsPerClip: 3,
     highlightMode: "active",
-    highlightColor: "#0070D2",
+    highlightColor: "#00E5FF",
     posY: "bottom",
     scale: 100,
     dualLine: false
   },
   {
-    name: "Word Reveal • Amber Gold",
+    name: "Word Reveal • Bisik Gold",
     style: "bisik_word-reveal.mogrt",
     font: "Inter-Medium",
     wordsPerClip: 3,
     highlightMode: "active",
-    highlightColor: "#FFD60A",
+    highlightColor: "#FFC400",
     posY: "bottom",
     scale: 100,
     dualLine: false
   },
   {
-    name: "Pop Bounce • Pure Green",
+    name: "Pop Bounce • Acid Lime",
     style: "bisik_pop-bounce.mogrt",
     font: "Inter-Medium",
     wordsPerClip: 4,
     highlightMode: "both",
-    highlightColor: "#00C828",
+    highlightColor: "#9DFF00",
     posY: "bottom",
     scale: 100,
     dualLine: true
@@ -390,8 +207,12 @@ const DEFAULT_PRESETS = [
 module.exports = {
   LEGACY_STYLE_MAP,
   migrateStyleName,
+  LEGACY_FONT_MAP,
+  migrateFontName,
   normalizePosPreset,
   SPECTRUM_SWATCHES,
+  STYLE_UI_META,
+  PRESET_SCHEMA,
   BISIK_ANIMATION_STYLES,
   DEFAULT_PRESETS
 };

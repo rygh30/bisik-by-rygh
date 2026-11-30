@@ -5,48 +5,8 @@
  */
 
 const { checkSystemDependencies } = require("../client/setup.js");
+const { resolveExecutable, findAvailableWhisperModel } = require("../client/lib/whisper.js");
 const path = require("path");
-const fs = require("fs");
-const { execSync } = require("child_process");
-
-function resolveExecutable(cmd, fallbacks = []) {
-  const candidates = [cmd, ...fallbacks];
-  for (const name of candidates) {
-    try {
-      const isWin = process.platform === "win32";
-      const whichCmd = isWin ? `where ${name}` : `which ${name}`;
-      const found = execSync(whichCmd, { stdio: ["pipe", "pipe", "ignore"], encoding: "utf8" }).trim().split("\n")[0];
-      if (found && fs.existsSync(found)) {
-        return found;
-      }
-    } catch (e) {}
-  }
-  return cmd;
-}
-
-function findAvailableWhisperModel(extRoot, lang) {
-  const os = require("os");
-  const home = os.homedir();
-  const searchDirs = [
-    path.join(home, ".whisper-models"),
-    path.join(extRoot || "", "assets", "models"),
-    path.join(home, "Library", "Application Support", "bisik", "models")
-  ];
-  const modelNames = [
-    "ggml-base.bin",
-    "ggml-small.bin",
-    "ggml-medium.bin",
-    "ggml-tiny.bin",
-    "base.bin"
-  ];
-  for (const dir of searchDirs) {
-    for (const name of modelNames) {
-      const p = path.join(dir, name);
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  return null;
-}
 
 const extRoot = path.resolve(__dirname, "..");
 const status = checkSystemDependencies({

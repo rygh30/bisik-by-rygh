@@ -4,10 +4,14 @@ set -e
 # Target directory where the extension was placed
 EXT_DIR="/Library/Application Support/Adobe/CEP/extensions/com.rygh.bisik"
 
-# Fix permissions so all users and Premiere Pro can access and read the extension
+# Fix permissions so directories are traversable (755) and files are readable (644)
 if [ -d "$EXT_DIR" ]; then
-  chmod -R 755 "$EXT_DIR" 2>/dev/null || true
+  find "$EXT_DIR" -type d -exec chmod 755 {} + 2>/dev/null || true
+  find "$EXT_DIR" -type f -exec chmod 644 {} + 2>/dev/null || true
 fi
+
+# Resolve current logged-in user once outside loop
+CURRENT_USER=$(stat -f "%Su" /dev/console 2>/dev/null || echo "")
 
 # Enable PlayerDebugMode for all users across CSXS versions 11 through 17
 for ver in 11 12 13 14 15 16 17; do
@@ -15,7 +19,6 @@ for ver in 11 12 13 14 15 16 17; do
   defaults write /Library/Preferences/com.adobe.CSXS.${ver} PlayerDebugMode 1 2>/dev/null || true
 
   # Current logged in user (if running via installer)
-  CURRENT_USER=$(stat -f "%Su" /dev/console 2>/dev/null || echo "")
   if [ -n "$CURRENT_USER" ] && [ "$CURRENT_USER" != "root" ]; then
     sudo -u "$CURRENT_USER" defaults write com.adobe.CSXS.${ver} PlayerDebugMode 1 2>/dev/null || true
   fi

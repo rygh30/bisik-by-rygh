@@ -1,11 +1,11 @@
 ================================================================================
    INSTALLATION GUIDE — bisik by rygh (Adobe Premiere Pro Extension)
-   Version: 1.1.0 | Platform: macOS (Universal: Apple Silicon M1-M4 & Intel x86_64)
+   Version: 1.2.0 | Platform: macOS (Universal: Apple Silicon M1-M4 & Intel x86_64)
 ================================================================================
 
 Thank you for choosing bisik by rygh!
-This package installs 14 kinetic & documentary caption styles, procedural sound
-effects, and offline AI speech transcription directly into Adobe Premiere Pro.
+This package installs 21 kinetic & documentary caption styles and offline AI
+speech transcription directly into Adobe Premiere Pro.
 
 To complete installation on a new or existing Mac, follow the 3 steps below.
 
@@ -31,9 +31,10 @@ STEP 2: CONFIGURE THE AI & AUDIO ENGINE (FFmpeg & Whisper)
    - If your Mac does not yet have Homebrew, the script will offer to install 
      it automatically (simply press Enter).
    - The script will automatically install FFmpeg and Whisper CLI.
-   - When prompted for the speech model, Option [5] (Large-v3, ~3.1 GB) is 
-     recommended for professional subtitle precision. For lighter setups, 
-     Option [2] (Base, ~145 MB) or Option [3] (Small, ~460 MB) can be selected.
+   - When prompted for the speech model, Option [5] (Large-v3 Turbo, ~1.6 GB)
+     is recommended for fast professional subtitle precision, or Option [6]
+     (Large-v3, ~3.1 GB) for maximum precision. For lighter setups, Option [2]
+     (Base, ~145 MB) or Option [3] (Small, ~460 MB) can be selected.
 3. Once the message "AI ENGINE SETUP COMPLETED" appears, close the Terminal.
 
 --------------------------------------------------------------------------------

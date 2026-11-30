@@ -19,7 +19,7 @@ SOLUTION:
 3. Click "Open" or "Open Anyway" on the prompt.
 4. Alternatively, open Terminal and run:
    xattr -cr ~/whisper-cpp
-   xattr -cr ~/Downloads/bisik_by_rygh_macOS_Intel_v1.1.0
+   xattr -cr ~/Downloads/bisik_by_rygh_macOS_Intel_v1.2.0
 
 --------------------------------------------------------------------------------
 ISSUE 2: Red error message in Premiere Pro:
@@ -55,11 +55,11 @@ SOLUTION:
 --------------------------------------------------------------------------------
 ISSUE 4: Manual Speech Model Download
 --------------------------------------------------------------------------------
-If your network connection dropped while downloading the Large-v3 model (~3.1 GB):
+If your network connection dropped while downloading the Large-v3 Turbo model (~1.6 GB):
 1. Open Terminal and create the models folder:
    mkdir -p ~/.whisper-models
-2. Download the model directly using curl:
-   curl -fL --progress-bar "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin" -o ~/.whisper-models/ggml-large-v3.bin
+2. Download the model directly using resumable curl (-C -):
+   curl -fL -C - --progress-bar "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin" -o ~/.whisper-models/ggml-large-v3-turbo.bin
 3. Restart Adobe Premiere Pro.
 
 --------------------------------------------------------------------------------

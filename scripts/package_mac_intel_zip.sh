@@ -17,13 +17,9 @@ echo "=========================================================="
 echo " Packaging macOS Intel Distribution: ${BUNDLE_NAME}.zip"
 echo "=========================================================="
 
-# 1. Build the freshest component and product package if needed
-if [ ! -f "$DIST_DIR/bisik_by_rygh_installer.pkg" ]; then
-  echo "Step 1: Building macOS Installer Package (.pkg)..."
-  bash "$PROJECT_DIR/scripts/build_mac_pkg.sh"
-else
-  echo "Step 1: Found existing macOS Installer Package (.pkg)."
-fi
+# 1. Always build the freshest component and product package
+echo "Step 1: Building macOS Installer Package (.pkg)..."
+bash "$PROJECT_DIR/scripts/build_mac_pkg.sh"
 
 # 2. Stage distribution bundle contents
 STAGE_DIR="$(mktemp -d /tmp/bisik_intel_zip_stage_XXXXXX)"

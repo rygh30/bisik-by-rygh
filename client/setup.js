@@ -4,19 +4,24 @@
   const path = typeof require !== "undefined" ? require("path") : null;
   const os = typeof require !== "undefined" ? require("os") : null;
 
-  function checkSystemDependencies(helpers = {}) {
-    const resolveExec = helpers.resolveExecutable || ((name) => name);
-    const findModel = helpers.findAvailableWhisperModel || (() => null);
+  function checkSystemDependencies(helpers = {}, langArg = "id") {
+    const opts = typeof helpers === "string" ? { extRoot: helpers, lang: langArg } : (helpers || {});
+    const resolveExec = opts.resolveExecutable || ((name) => name);
+    const findModel = opts.findAvailableWhisperModel || (() => null);
 
     const ffmpegPath = resolveExec("ffmpeg");
     const whisperPath = resolveExec("whisper-cli", ["whisper-cpp"]);
-    const extRoot = helpers.extRoot || "";
-    const modelPath = findModel(extRoot, "id");
+    const extRoot = opts.extRoot || "";
+    const lang = opts.lang || langArg || "id";
+    let modelPath = findModel(extRoot, lang);
+    if (!modelPath && lang !== "en") {
+      modelPath = findModel(extRoot, "en");
+    }
 
     const isWin = typeof process !== "undefined" && process.platform === "win32";
 
-    const hasFfmpeg = fs && fs.existsSync ? fs.existsSync(ffmpegPath) : false;
-    const hasWhisper = fs && fs.existsSync ? fs.existsSync(whisperPath) : false;
+    const hasFfmpeg = Boolean(ffmpegPath && fs && fs.existsSync && fs.existsSync(ffmpegPath));
+    const hasWhisper = Boolean(whisperPath && fs && fs.existsSync && fs.existsSync(whisperPath));
     const hasModel = Boolean(modelPath && fs && fs.existsSync && fs.existsSync(modelPath));
 
     const allReady = hasFfmpeg && hasWhisper && hasModel;

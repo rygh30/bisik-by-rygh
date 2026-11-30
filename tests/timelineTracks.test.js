@@ -67,7 +67,7 @@ describe("Timeline Metrics & Smart Track Auto-Selection", () => {
     assert.ok(metrics.profile.includes("4K DCI"));
   });
 
-  test("calculates exact metrics for Vertical 9:16 (1080x1920)", () => {
+  test("calculates exact metrics for Vertical 9:16 (1080x1920) and proportional 720x1280 portrait", () => {
     const calc = context.bisikCalculateSequenceMetrics;
     const seqVert = {
       frameSizeHorizontal: 1080,
@@ -77,7 +77,17 @@ describe("Timeline Metrics & Smart Track Auto-Selection", () => {
     const metrics = calc(seqVert);
     assert.strictEqual(metrics.width, 1080);
     assert.strictEqual(metrics.height, 1920);
+    assert.strictEqual(metrics.scalePercent, 100);
     assert.ok(metrics.profile.includes("Vertical"));
+
+    const seq720 = {
+      frameSizeHorizontal: 720,
+      frameSizeVertical: 1280,
+      timebase: "10160640000"
+    };
+    const m720 = calc(seq720);
+    assert.strictEqual(m720.isPortrait, true);
+    assert.strictEqual(m720.scalePercent, 67);
   });
 
   test("auto-selects topmost empty video track across timeline stack", () => {

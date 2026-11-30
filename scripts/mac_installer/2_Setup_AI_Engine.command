@@ -20,11 +20,25 @@ echo ""
 # -----------------------------------------------------------------
 # 1. Configure PATH for Apple Silicon (/opt/homebrew) and Intel (/usr/local)
 # -----------------------------------------------------------------
+SETUP_HAS_ERROR=false
+
 if [ -f "/opt/homebrew/bin/brew" ]; then
   eval "$(/opt/homebrew/bin/brew shellenv)"
 elif [ -f "/usr/local/bin/brew" ]; then
   eval "$(/usr/local/bin/brew shellenv)"
 fi
+
+register_brew_path() {
+  local brew_bin="$1"
+  local line="eval \"\$($brew_bin shellenv)\""
+  for prof in "$HOME/.zprofile" "$HOME/.bash_profile"; do
+    if [ -f "$prof" ]; then
+      grep -qs "brew shellenv" "$prof" || echo "$line" >> "$prof"
+    elif [ "$prof" = "$HOME/.zprofile" ] || [ "${SHELL:-}" = "/bin/bash" ]; then
+      echo "$line" > "$prof"
+    fi
+  done
+}
 
 # -----------------------------------------------------------------
 # 2. Check Homebrew Package Manager
@@ -47,18 +61,10 @@ if ! command -v brew &>/dev/null; then
     # Reload and register PATH after Homebrew installation
     if [ -f "/opt/homebrew/bin/brew" ]; then
       eval "$(/opt/homebrew/bin/brew shellenv)"
-      if [ -f "$HOME/.zprofile" ]; then
-        grep -qs "brew shellenv" "$HOME/.zprofile" || echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> "$HOME/.zprofile"
-      else
-        echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' > "$HOME/.zprofile"
-      fi
+      register_brew_path "/opt/homebrew/bin/brew"
     elif [ -f "/usr/local/bin/brew" ]; then
       eval "$(/usr/local/bin/brew shellenv)"
-      if [ -f "$HOME/.zprofile" ]; then
-        grep -qs "brew shellenv" "$HOME/.zprofile" || echo 'eval "$(/usr/local/bin/brew shellenv)"' >> "$HOME/.zprofile"
-      else
-        echo 'eval "$(/usr/local/bin/brew shellenv)"' > "$HOME/.zprofile"
-      fi
+      register_brew_path "/usr/local/bin/brew"
     fi
   else
     echo ""
@@ -98,7 +104,8 @@ else
   if brew install ffmpeg; then
     echo "[OK] FFmpeg installed successfully: $(command -v ffmpeg 2>/dev/null || echo "Homebrew bin")"
   else
-    echo "[WARNING] brew install ffmpeg encountered an error. Please verify your connection."
+    echo "[ERROR] brew install ffmpeg failed. Please verify your internet connection."
+    SETUP_HAS_ERROR=true
   fi
 fi
 echo ""
@@ -118,7 +125,8 @@ else
   if brew install whisper-cpp; then
     echo "[OK] Whisper CLI installed successfully: $(command -v whisper-cli 2>/dev/null || command -v whisper-cpp 2>/dev/null || echo "Homebrew bin")"
   else
-    echo "[WARNING] brew install whisper-cpp encountered an error. Please verify your connection."
+    echo "[ERROR] brew install whisper-cpp failed. Please verify your internet connection."
+    SETUP_HAS_ERROR=true
   fi
 fi
 echo ""
@@ -132,9 +140,12 @@ echo "---------------------------------------------------------------"
 MODEL_DIR="$HOME/.whisper-models"
 mkdir -p "$MODEL_DIR"
 
+# Remove truncated/corrupt speech models (< 30 MB, excluding Silero VAD)
+find "$MODEL_DIR" -maxdepth 1 -name "ggml-*.bin" ! -name "*silero*" -size -30M -delete 2>/dev/null || true
+
 EXISTING_MODELS=()
 for f in "$MODEL_DIR"/*.bin; do
-  if [ -f "$f" ]; then
+  if [ -f "$f" ] && [[ "$(basename "$f")" != *silero* ]]; then
     EXISTING_MODELS+=("$(basename "$f")")
   fi
 done
@@ -207,18 +218,37 @@ if [ "$PROCEED_DOWNLOAD" = true ]; then
 
   if [ -n "$MODEL_NAME" ]; then
     echo ""
-    echo ">> Downloading $MODEL_NAME from HuggingFace CDN..."
+    echo ">> Downloading $MODEL_NAME from HuggingFace CDN (resumable)..."
     echo ">> Destination: $MODEL_DIR/$MODEL_NAME"
     echo "Please wait, downloading may take several minutes depending on connection speed..."
-    if curl -fL --progress-bar "$MODEL_URL" -o "$MODEL_DIR/$MODEL_NAME"; then
+    PART_FILE="$MODEL_DIR/$MODEL_NAME.part"
+    if curl -fL -C - --retry 3 --retry-delay 2 --progress-bar "$MODEL_URL" -o "$PART_FILE"; then
+      mv -f "$PART_FILE" "$MODEL_DIR/$MODEL_NAME"
       echo "[OK] Model successfully downloaded to: $MODEL_DIR/$MODEL_NAME"
     else
-      echo "[WARNING] Download interrupted or failed."
-      echo "          You can download manually from: $MODEL_URL"
-      echo "          and place the file into: $MODEL_DIR"
+      echo "[ERROR] Download interrupted or failed (partial file kept for resume: $PART_FILE)."
+      echo "        You can re-run this script to resume, or download manually from: $MODEL_URL"
+      SETUP_HAS_ERROR=true
     fi
   else
     echo "[INFO] Skipping model download. Please place your *.bin model into: $MODEL_DIR"
+  fi
+fi
+
+# Optional Silero VAD model (~860 KB) for cleaner voice-activity segmentation
+VAD_MODEL_PATH="$MODEL_DIR/ggml-silero-v5.1.2.bin"
+if [ ! -f "$VAD_MODEL_PATH" ]; then
+  echo ""
+  read -p "Download Silero VAD model (~860 KB) to reduce silence hallucinations? [Y/n] (Default: Y): " ans_vad
+  ans_vad=${ans_vad:-Y}
+  if [[ "$ans_vad" =~ ^[Yy]$ ]]; then
+    VAD_PART="$VAD_MODEL_PATH.part"
+    if curl -fL -C - --retry 3 --retry-delay 2 --progress-bar "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin" -o "$VAD_PART"; then
+      mv -f "$VAD_PART" "$VAD_MODEL_PATH"
+      echo "[OK] Silero VAD downloaded to: $VAD_MODEL_PATH"
+    else
+      echo "[WARNING] Silero VAD download failed (optional, transcription still works without it)."
+    fi
   fi
 fi
 
@@ -246,4 +276,8 @@ echo "==============================================================="
 echo ""
 read -n 1 -s -r -p "Press any key to close this window..."
 echo ""
+if [ "$SETUP_HAS_ERROR" = true ]; then
+  echo "[ERROR] Setup completed with errors. See messages above."
+  exit 1
+fi
 exit 0

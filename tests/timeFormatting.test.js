@@ -6,7 +6,8 @@ const {
   formatSrtTime,
   parseSrtTime,
   MIN_CLIP_DURATION_SEC,
-  analyzeTranscriptQC
+  analyzeTranscriptQC,
+  computeCaptionClipRange
 } = require("../client/main.js");
 
 describe("Task 18 & 19: Time Formatting & Short Segment Handling", () => {
@@ -36,6 +37,17 @@ describe("Task 18 & 19: Time Formatting & Short Segment Handling", () => {
     const words = [{ text: "Hi", start: 1.0, end: 1.2, isKeyword: false, forceBreak: false }];
     const qc = analyzeTranscriptQC(words, { wordsPerClip: 1, dualLine: false });
     assert.equal(qc.totalIssues, 0, "Short word padded to min duration should not trigger CPS warning");
+  });
+
+  test("computeCaptionClipRange prevents forward-shift desync on rapid chunks and honors MIN_CLIP_DURATION_SEC", () => {
+    const c0 = [{ text: "One", start: 1.0, end: 1.05 }];
+    const c1 = [{ text: "Two", start: 1.1, end: 1.4 }];
+    const r0 = computeCaptionClipRange(c0, c1, 0, 0.06);
+    const r1 = computeCaptionClipRange(c1, null, r0.clipEndSec, 0.06);
+
+    assert.ok(r0.clipEndSec <= 1.04, `Expected chunk 0 end (${r0.clipEndSec}) <= next chunk start (1.04)`);
+    assert.equal(r1.clipStartSec, 1.04, "Chunk 1 start must not be pushed later than its spoken audio");
+    assert.ok(r1.clipEndSec - r1.clipStartSec >= MIN_CLIP_DURATION_SEC - 1e-6);
   });
 });
 

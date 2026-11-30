@@ -84,5 +84,18 @@ describe("timecodeConversion", () => {
     test("converts Adobe ticks back to seconds accurately", () => {
       assert.equal(ticksToSeconds(254016000000), 1.0);
     });
+
+    test("formats NTSC 29.97/59.94 drop-frame timecodes with semicolon and exact 23.976 fps", () => {
+      // 29.97 DF: frame 1800 (60.06s) drops ;00 and ;01 -> 00:01:00;02
+      const tc29 = secondsToTimecode(60.06, 29.97);
+      assert.equal(tc29, "00:01:00;02");
+
+      // 59.94 DF uses semicolon separator
+      const tc59 = secondsToTimecode(60.06, 59.94);
+      assert.ok(tc59.includes(";"), `Expected drop-frame semicolon in ${tc59}`);
+
+      // 23.976 exact rate (24000/1001): 1.001s == exact 24 frames == 00:00:01:00
+      assert.equal(secondsToTimecode(1.001, 23.976), "00:00:01:00");
+    });
   });
 });

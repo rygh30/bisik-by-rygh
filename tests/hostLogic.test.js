@@ -75,30 +75,35 @@ describe("ExtendScript Host Logic Safety (Tasks 4 & 5)", () => {
     assert.strictEqual(hasForeign(trackWithBisikSfx, 2.0, 2.26, "bisik_sfx_"), false);
   });
 
-  test("bisikPrecheckTarget validates track bounds (Task 10)", () => {
+  test("bisikPrecheckTarget validates track bounds and foreign clip collisions (Task 10)", () => {
     const precheck = context.bisikPrecheckTarget;
     assert.strictEqual(typeof precheck, "function");
 
-    // Sequence with 2 video tracks and 2 audio tracks
+    // Sequence with 2 video tracks (track 0 has foreign clip at 2..5s, track 1 is empty)
     context.app.project.activeSequence = {
       name: "Seq_Test",
       sequenceID: "seq_abc",
-      videoTracks: { numTracks: 2 },
+      videoTracks: {
+        numTracks: 2,
+        0: { clips: { numItems: 1, 0: { name: "B-Roll.mp4", start: { seconds: 2.0 }, end: { seconds: 5.0 } } } },
+        1: { clips: { numItems: 0 } }
+      },
       audioTracks: { numTracks: 2 }
     };
 
-    // Valid video track 1, no SFX
-    const res1 = JSON.parse(precheck(1, 0, "none"));
+    // Valid empty video track 1
+    const res1 = JSON.parse(precheck(1, 0, 10));
     assert.strictEqual(res1.valid, true);
 
     // Invalid video track 5
-    const res2 = JSON.parse(precheck(5, 0, "none"));
+    const res2 = JSON.parse(precheck(5, 0, 10));
     assert.ok(res2.error.includes("video track"));
     assert.ok(res2.error.includes("Seq_Test"));
 
-    // Invalid SFX track 3
-    const res3 = JSON.parse(precheck(0, 3, "whoosh"));
-    assert.ok(res3.error.includes("audio track"));
+    // Foreign clip collision on track 0
+    const res3 = JSON.parse(precheck(0, 1, 6));
+    assert.strictEqual(res3.valid, false);
+    assert.strictEqual(res3.conflict, true);
   });
 
   test("getSequenceTracksInfo includes sequenceId for sequence switch detection", () => {
@@ -188,6 +193,91 @@ describe("ExtendScript Host Logic Safety (Tasks 4 & 5)", () => {
     assert.strictEqual(res.clips[0].outPoint, 14.0);
   });
 
+  test("getTrackAudioClipsByRange picks single dialogue track in multi-track nested sequence and computes combined speedRatio", () => {
+    const getClips = context.getTrackAudioClipsByRange;
+    const findSeq = context.bisikFindSequenceByClip;
+    const childSeq = {
+      name: "MultiTrack Nested",
+      audioTracks: {
+        numTracks: 3,
+        0: {
+          name: "Audio 1",
+          isMuted: () => true,
+          clips: {
+            numItems: 1,
+            0: {
+              name: "Muted.wav",
+              start: { seconds: 0.0 },
+              end: { seconds: 5.0 },
+              inPoint: { seconds: 0.0 },
+              outPoint: { seconds: 5.0 },
+              projectItem: { getMediaPath: () => "/tmp/Muted.wav" }
+            }
+          }
+        },
+        1: {
+          name: "Dialogue",
+          isMuted: () => false,
+          clips: {
+            numItems: 1,
+            0: {
+              name: "Voice.wav",
+              start: { seconds: 0.0 },
+              end: { seconds: 2.0 },
+              inPoint: { seconds: 4.0 },
+              outPoint: { seconds: 8.0 }, // 2.0x speed
+              projectItem: { getMediaPath: () => "/tmp/Voice.wav" }
+            }
+          }
+        },
+        2: {
+          name: "BGM Music",
+          isMuted: () => false,
+          clips: {
+            numItems: 1,
+            0: {
+              name: "Music.wav",
+              start: { seconds: 0.0 },
+              end: { seconds: 10.0 },
+              inPoint: { seconds: 0.0 },
+              outPoint: { seconds: 10.0 },
+              projectItem: { getMediaPath: () => "/tmp/Music.wav" }
+            }
+          }
+        }
+      }
+    };
+    const parentSeq = {
+      name: "Main Sequence",
+      getInPointAsTime: () => ({ seconds: 0 }),
+      getOutPointAsTime: () => ({ seconds: 100 }),
+      audioTracks: {
+        numTracks: 1,
+        0: {
+          clips: {
+            numItems: 1,
+            0: {
+              name: "Renamed Clip",
+              start: { seconds: 10.0 },
+              end: { seconds: 12.0 },
+              inPoint: { seconds: 0.0 },
+              outPoint: { seconds: 2.0 },
+              projectItem: { name: "MultiTrack Nested", getMediaPath: () => "" }
+            }
+          }
+        }
+      }
+    };
+    context.app.project.activeSequence = parentSeq;
+    context.app.project.sequences = { numSequences: 2, 0: parentSeq, 1: childSeq };
+
+    const res = JSON.parse(getClips(0, "entire"));
+    assert.strictEqual(res.clips.length, 1);
+    assert.strictEqual(res.clips[0].mediaPath, "/tmp/Voice.wav");
+    assert.strictEqual(res.clips[0].speedRatio, 2.0);
+    assert.strictEqual(findSeq({ name: "Main Sequence", projectItem: null }), null);
+  });
+
   test("bisikGetActiveSequenceId returns sequence identifier (Task 15)", () => {
     const getSeqId = context.bisikGetActiveSequenceId;
     assert.strictEqual(typeof getSeqId, "function");
@@ -237,9 +327,77 @@ describe("ExtendScript Host Logic Safety (Tasks 4 & 5)", () => {
     const ticks25 = quantize(1.0, tpf25);
     assert.strictEqual(ticks25, "254016000000");
 
-    // Subframe rounding: 0.041s at 25 fps (1 frame = 0.04s) rounds to 1 frame
-    const subframeTicks = quantize(0.041, tpf25);
-    assert.strictEqual(subframeTicks, String(tpf25));
+    const subTicks = quantize(0.041, tpf25);
+    assert.strictEqual(subTicks, String(tpf25));
+  });
+
+  test("bisikInsertPayload maps fallback MOGRT indices [0]=WordTimingJSON [1]=CaptionText, normalizes \\r, and avoids bisik_ prefix duplication", () => {
+    const writtenProps = [];
+    const mockItem = {
+      name: "bisik_clean-cut",
+      components: { numItems: 0 },
+      getMGTComponent: () => ({
+        properties: {
+          numItems: 2,
+          0: {
+            displayName: "Source Text",
+            getValue: () => JSON.stringify({ textEditValue: "", fontTextRunLength: [0] }),
+            setValue: (v) => writtenProps.push({ idx: 0, val: v })
+          },
+          1: {
+            displayName: "Source Text",
+            getValue: () => JSON.stringify({ textEditValue: "", fontTextRunLength: [0] }),
+            setValue: (v) => writtenProps.push({ idx: 1, val: v })
+          }
+        }
+      })
+    };
+    context.Time = function () { this.ticks = "0"; };
+    context.app.project.activeSequence = {
+      name: "Seq_Insert",
+      timebase: String(254016000000 / 25),
+      frameSizeHorizontal: 1920,
+      frameSizeVertical: 1080,
+      videoTracks: { numTracks: 1, 0: { isMuted: () => false, setMute: () => {} } },
+      importMGT: () => mockItem
+    };
+
+    const res = JSON.parse(context.bisikInsertPayload({
+      mogrtPath: "/tmp/bisik_clean-cut.mogrt",
+      videoTrackIndex: 0,
+      segments: [{ start: 0, end: 1, text: "Line1\nLine2", wordTimingJson: '{"t":"Line1"}' }]
+    }));
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(mockItem.name, "bisik_clean-cut");
+    const jsonPropWrite = writtenProps.find((w) => w.idx === 0);
+    const textPropWrite = writtenProps.find((w) => w.idx === 1);
+    assert.ok(jsonPropWrite && JSON.parse(jsonPropWrite.val).textEditValue.includes('"t":"Line1"'));
+    assert.ok(textPropWrite && JSON.parse(textPropWrite.val).textEditValue === "Line1\rLine2");
+    assert.deepStrictEqual(JSON.parse(textPropWrite.val).fontTextRunLength, ["Line1\rLine2".length]);
+  });
+
+  test("getTrackAudioClipsByRange with trackIndex -1 collects all unmuted tracks and skips muted", () => {
+    const seq = {
+      name: "MixSeq",
+      getInPointAsTime: () => ({ seconds: 0 }),
+      getOutPointAsTime: () => ({ seconds: 100 }),
+      audioTracks: {
+        numTracks: 2,
+        0: {
+          isMuted: () => false,
+          clips: { numItems: 1, 0: { start: { seconds: 0 }, end: { seconds: 3 }, inPoint: { seconds: 0 }, outPoint: { seconds: 3 }, projectItem: { getMediaPath: () => "/tmp/a1.wav" } } }
+        },
+        1: {
+          isMuted: () => true,
+          clips: { numItems: 1, 0: { start: { seconds: 0 }, end: { seconds: 3 }, inPoint: { seconds: 0 }, outPoint: { seconds: 3 }, projectItem: { getMediaPath: () => "/tmp/a2.wav" } } }
+        }
+      }
+    };
+    context.app.project.activeSequence = seq;
+    const res = JSON.parse(context.getTrackAudioClipsByRange(-1, "entire"));
+    assert.strictEqual(res.clips.length, 1);
+    assert.strictEqual(res.clips[0].mediaPath, "/tmp/a1.wav");
+    assert.strictEqual(res.clips[0].trackIndex, 0);
   });
 });
 

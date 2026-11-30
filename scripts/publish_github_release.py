@@ -27,10 +27,10 @@ def main():
         sys.exit(1)
 
     repo = "rygh30/bisik-by-rygh"
-    tag_name = "v1.1.1"
-    release_title = "bisik by rygh v1.1.1 - 21 Kinetic MOGRT Styles & Offline Whisper AI Engine"
+    tag_name = "v1.2.0"
+    release_title = "bisik by rygh v1.2.0 - Modular Architecture, Portrait Scaling & Packaging Hardening"
     
-    release_notes_path = "docs/GITHUB_RELEASE_v1.1.1.md"
+    release_notes_path = "docs/GITHUB_RELEASE_v1.2.0.md"
     with open(release_notes_path, "r", encoding="utf-8") as f:
         release_body = f.read()
 
@@ -115,9 +115,9 @@ def main():
             existing_assets[a["name"]] = a["id"]
 
     assets_to_upload = [
-        "dist/bisik_by_rygh_macOS_v1.1.1.zip",
-        "dist/bisik_by_rygh_macOS_Intel_v1.1.1.zip",
-        "dist/bisik_by_rygh_Windows_v1.1.1.zip"
+        "dist/bisik_by_rygh_macOS_v1.2.0.zip",
+        "dist/bisik_by_rygh_macOS_Intel_v1.2.0.zip",
+        "dist/bisik_by_rygh_Windows_v1.2.0.zip"
     ]
 
     for asset_path in assets_to_upload:

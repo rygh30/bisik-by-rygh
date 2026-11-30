@@ -24,6 +24,7 @@ PORTABLE_DIR="$HOME/whisper-cpp"
 MODEL_DIR="$HOME/.whisper-models"
 mkdir -p "$PORTABLE_DIR"
 mkdir -p "$MODEL_DIR"
+find "$MODEL_DIR" -maxdepth 1 -name "ggml-*.bin" ! -name "*silero*" -size -30M -delete 2>/dev/null || true
 
 # Ensure portable directory is prioritized in PATH for this session
 export PATH="$PORTABLE_DIR:/usr/local/bin:/opt/homebrew/bin:$PATH"
@@ -212,18 +213,35 @@ if [ "${SKIP_MODEL:-0}" -ne 1 ]; then
 
   if [ -n "$MODEL_NAME" ]; then
     echo ""
-    echo ">> Downloading $MODEL_NAME from HuggingFace..."
+    echo ">> Downloading $MODEL_NAME from HuggingFace (resumable)..."
     echo ">> Target path: $MODEL_DIR/$MODEL_NAME"
     echo "Please wait, download speed depends on your internet connection..."
-    if curl -fL --progress-bar "$MODEL_URL" -o "$MODEL_DIR/$MODEL_NAME"; then
+    PART_FILE="$MODEL_DIR/$MODEL_NAME.part"
+    if curl -fL -C - --retry 3 --retry-delay 2 --progress-bar "$MODEL_URL" -o "$PART_FILE"; then
+      mv -f "$PART_FILE" "$MODEL_DIR/$MODEL_NAME"
       echo "[OK] Model successfully downloaded to: $MODEL_DIR/$MODEL_NAME"
     else
-      echo "[WARNING] Download interrupted. You can download manually from:"
-      echo "          $MODEL_URL"
-      echo "          and place it into: $MODEL_DIR"
+      echo "[WARNING] Download interrupted (partial file kept for resume: $PART_FILE)."
+      echo "          Re-run this script to resume, or download manually from: $MODEL_URL"
     fi
   else
     echo "[INFO] Model download skipped."
+  fi
+fi
+
+VAD_MODEL_PATH="$MODEL_DIR/ggml-silero-v5.1.2.bin"
+if [ ! -f "$VAD_MODEL_PATH" ]; then
+  echo ""
+  read -p "Download Silero VAD model (~860 KB) to reduce silence hallucinations? [Y/n] (Default: Y): " ans_vad
+  ans_vad=${ans_vad:-Y}
+  if [[ "$ans_vad" =~ ^[Yy]$ ]]; then
+    VAD_PART="$VAD_MODEL_PATH.part"
+    if curl -fL -C - --retry 3 --retry-delay 2 --progress-bar "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin" -o "$VAD_PART"; then
+      mv -f "$VAD_PART" "$VAD_MODEL_PATH"
+      echo "[OK] Silero VAD downloaded to: $VAD_MODEL_PATH"
+    else
+      echo "[WARNING] Silero VAD download failed (optional)."
+    fi
   fi
 fi
 echo ""
