@@ -69,8 +69,8 @@ ISSUE M3: Manual Speech Model Download
 SOLUTION:
 1. Open Terminal:
    mkdir -p ~/.whisper-models
-2. Download the Large-v3 model (~3.1 GB):
-   curl -fL --progress-bar "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin" -o ~/.whisper-models/ggml-large-v3.bin
+2. Download the recommended Large-v3 Turbo model (~1.6 GB, resumable with -C -):
+   curl -fL -C - --progress-bar "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin" -o ~/.whisper-models/ggml-large-v3-turbo.bin
 3. Restart Adobe Premiere Pro.
 
 ISSUE M4: macOS Security Warning "Unidentified Developer" on .pkg installer

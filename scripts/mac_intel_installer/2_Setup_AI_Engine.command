@@ -170,11 +170,11 @@ if [ "${SKIP_MODEL:-0}" -ne 1 ]; then
   echo "  [2] Base   (~145 MB)  - Fast, good for clear dialogue"
   echo "  [3] Small  (~460 MB)  - Balanced speed & accuracy"
   echo "  [4] Medium (~1.5 GB)  - High accuracy"
-  echo "  [5] Large-v3 (~3.1 GB) - Maximum professional precision [RECOMMENDED]"
-  echo "  [6] Large-v3-Turbo (~1.6 GB) - High precision, 3x faster inference"
+  echo "  [5] Large-v3 Turbo (~1.6 GB) - FASTEST HIGH ACCURACY [RECOMMENDED]"
+  echo "  [6] Large-v3       (~3.1 GB) - Maximum professional precision"
   echo "  [S] Skip model download"
   echo ""
-  read -p "Enter choice [1-6, S] (Default: 5): " model_choice
+  read -p "Enter choice [1-6, S] (Default: 5 - Large-v3 Turbo Recommended): " model_choice
   model_choice=${model_choice:-5}
 
   case "$model_choice" in
@@ -194,20 +194,16 @@ if [ "${SKIP_MODEL:-0}" -ne 1 ]; then
       MODEL_NAME="ggml-medium.bin"
       MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"
       ;;
-    5)
+    6)
       MODEL_NAME="ggml-large-v3.bin"
       MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"
-      ;;
-    6)
-      MODEL_NAME="ggml-large-v3-turbo.bin"
-      MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
       ;;
     [Ss]*)
       MODEL_NAME=""
       ;;
     *)
-      MODEL_NAME="ggml-large-v3.bin"
-      MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"
+      MODEL_NAME="ggml-large-v3-turbo.bin"
+      MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
       ;;
   esac
 
