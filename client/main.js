@@ -947,6 +947,7 @@ btnTranscribe?.addEventListener("click", async () => {
     const lang = getEl("langSelect") ? getEl("langSelect").value : "id";
     const rangeRadio = queryEl('input[name="rangeMode"]:checked');
     const rangeMode = rangeRadio ? rangeRadio.value : "entire";
+    const useVad = Boolean(getEl("chkUseVad") && getEl("chkUseVad").checked);
     const extRoot = csInterface.getSystemPath(SystemPath.EXTENSION);
 
     if (state.words.length > 0) wordEditor.pushHistoryState();
@@ -961,6 +962,7 @@ btnTranscribe?.addEventListener("click", async () => {
       lang,
       rangeMode,
       extRoot,
+      useVad,
       onJobCreated: (createdJob) => {
         job = createdJob;
         currentJob = createdJob;

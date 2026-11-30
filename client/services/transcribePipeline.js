@@ -52,12 +52,113 @@ function mergeClipWindows(clips) {
   return windows;
 }
 
+function buildWhisperArgs({
+  threadCount,
+  modelPath,
+  wavPath,
+  lang,
+  jsonOutPrefix,
+  caps,
+  vadModelPath = null
+}) {
+  const args = [
+    "-t", String(threadCount),
+    "-m", modelPath,
+    "-f", wavPath,
+    "-l", lang,
+    caps.supportsOutputJsonFull ? "-ojf" : "-oj",
+    "-of", jsonOutPrefix
+  ];
+
+  if (caps.supportsSplitOnWord) args.push("-sow");
+  if (caps.supportsMaxLen) args.push("-ml", "1");
+  if (caps.supportsNoPrints) args.push("-np");
+  if (caps.supportsPrintProgress) args.push("-pp");
+  if (caps.supportsMaxContext) args.push("-mc", "0");
+  if (caps.supportsEntropyThold) args.push("--entropy-thold", "2.4");
+  if (caps.supportsLogprobThold) args.push("--logprob-thold", "-1.0");
+  if (caps.supportsSuppressNst) args.push("--suppress-nst");
+  if (caps.supportsFlashAttn) args.push("-fa");
+
+  if (vadModelPath) {
+    args.push("--vad", "-vm", vadModelPath);
+  }
+
+  return args;
+}
+
+function mapWhisperJsonToWords(whisperJson, zones) {
+  const rawTokens = [];
+  if (whisperJson && Array.isArray(whisperJson.transcription)) {
+    for (const seg of whisperJson.transcription) {
+      if (Array.isArray(seg.tokens) && seg.tokens.length > 0) {
+        rawTokens.push(...seg.tokens);
+      } else if (seg.text && seg.offsets) {
+        const segText = seg.text.trim();
+        const wordsInSeg = segText.split(/\s+/).filter(Boolean);
+        if (wordsInSeg.length > 1) {
+          const segStart = seg.offsets.from;
+          const segEnd = seg.offsets.to;
+          const segDur = Math.max(100, segEnd - segStart);
+          const totalChars = wordsInSeg.reduce((sum, w) => sum + w.length, 0);
+          let curFrom = segStart;
+          for (let wi = 0; wi < wordsInSeg.length; wi++) {
+            const wStr = wordsInSeg[wi];
+            const frac = totalChars > 0 ? (wStr.length / totalChars) : (1 / wordsInSeg.length);
+            const wDur = segDur * frac;
+            const curTo = (wi === wordsInSeg.length - 1) ? segEnd : Math.round(curFrom + wDur);
+            rawTokens.push({ text: " " + wStr, offsets: { from: curFrom, to: curTo } });
+            curFrom = curTo;
+          }
+        } else {
+          rawTokens.push({ text: seg.text, offsets: seg.offsets });
+        }
+      }
+    }
+  }
+
+  const reconstructed = reconstructFullWords(rawTokens.length > 0 ? rawTokens : ((whisperJson && whisperJson.transcription) || []));
+  const singleTokens = [];
+  for (const item of reconstructed) {
+    const trimmed = (item.text || "").trim();
+    const fromMs = (typeof item.from === "number") ? item.from : ((item.offsets && typeof item.offsets.from === "number") ? item.offsets.from : 0);
+    const toMs = (typeof item.to === "number") ? item.to : ((item.offsets && typeof item.offsets.to === "number") ? item.offsets.to : fromMs + 200);
+    if (/\s+/.test(trimmed)) {
+      const parts = splitWordAtSpaces({ text: trimmed, start: fromMs / 1000, end: toMs / 1000 });
+      parts.forEach((p) => {
+        singleTokens.push({ text: p.text, from: Math.round(p.start * 1000), to: Math.round(p.end * 1000) });
+      });
+    } else {
+      singleTokens.push({ text: trimmed, from: fromMs, to: toMs });
+    }
+  }
+
+  const mappedWords = [];
+  singleTokens.forEach((token) => {
+    const cleanWord = token.text.trim();
+    const mapped = mapMasterToTimeline(zones, token.from / 1000, token.to / 1000);
+    if (!mapped) return;
+    if (cleanWord.length > 0 && mapped.end > mapped.start) {
+      mappedWords.push({
+        text: cleanWord,
+        start: mapped.start,
+        end: Math.max(mapped.end, mapped.start + 0.16),
+        isKeyword: autoDetectKeyword(cleanWord),
+        forceBreak: /[.?!]$/.test(cleanWord)
+      });
+    }
+  });
+
+  return mappedWords;
+}
+
 async function runTranscriptionPipeline({
   evalJSX,
   trackIdx,
   lang,
   rangeMode,
   extRoot,
+  useVad = false,
   onJobCreated,
   onSequenceCaptured,
   onStatus,
@@ -303,103 +404,44 @@ async function runTranscriptionPipeline({
     const jsonOutPrefix = path.join(job.dir, "transcription_master");
 
     const caps = probeWhisperCapabilities(whisperBin, childEnv);
-    const whisperArgs = [
-      "-t", threadCount,
-      "-m", modelPath,
-      "-f", masterWavPath,
-      "-l", lang,
-      caps.supportsOutputJsonFull ? "-ojf" : "-oj",
-      "-of", jsonOutPrefix
-    ];
+    const requestedVadModelPath = (useVad && caps.supportsVad) ? findAvailableVadModel(extRoot) : null;
 
-    if (caps.supportsSplitOnWord) whisperArgs.push("-sow");
-    if (caps.supportsMaxLen) whisperArgs.push("-ml", "1");
-    if (caps.supportsNoPrints) whisperArgs.push("-np");
-    if (caps.supportsPrintProgress) whisperArgs.push("-pp");
-    if (caps.supportsMaxContext) whisperArgs.push("-mc", "0");
-    if (caps.supportsEntropyThold) whisperArgs.push("--entropy-thold", "2.4");
-    if (caps.supportsLogprobThold) whisperArgs.push("--logprob-thold", "-1.0");
-    if (caps.supportsSuppressNst) whisperArgs.push("--suppress-nst");
-    if (caps.supportsFlashAttn) whisperArgs.push("-fa");
+    const executeWhisperPass = async (vadPathForPass, suffix = "") => {
+      const outPrefix = suffix ? `${jsonOutPrefix}_${suffix}` : jsonOutPrefix;
+      const args = buildWhisperArgs({
+        threadCount,
+        modelPath,
+        wavPath: masterWavPath,
+        lang,
+        jsonOutPrefix: outPrefix,
+        caps,
+        vadModelPath: vadPathForPass
+      });
+      await runAsyncProcess(whisperBin, args, {
+        env: childEnv,
+        job,
+        onProgress: (pct) => {
+          const mapped = 50 + Math.round((pct / 100) * 40);
+          if (onProgress) onProgress(mapped, `${mapped}% Whisper AI (${modelShortName} • ${pct}%)...`);
+        }
+      });
+      if (job.cancelled) throw new Error("Transcription cancelled by user.");
+      const whisperJson = JSON.parse(fs.readFileSync(`${outPrefix}.json`, "utf8"));
+      return mapWhisperJsonToWords(whisperJson, zones);
+    };
 
-    const vadModelPath = caps.supportsVad ? findAvailableVadModel(extRoot) : null;
-    if (vadModelPath) {
-      whisperArgs.push("--vad", "-vm", vadModelPath);
+    if (onProgress) onProgress(50, `50% Whisper AI (${modelShortName} • ${lang.toUpperCase()})...`);
+    let mappedWords = await executeWhisperPass(requestedVadModelPath);
+
+    // If strict Silero VAD returned 0 words (e.g., vocals over background music/singing), auto-retry full-spectrum audio
+    if (requestedVadModelPath && mappedWords.length === 0) {
+      if (onStatus) onStatus(`VAD found no isolated speech — retrying full-spectrum via ${modelShortName}...`, "info");
+      if (onProgress) onProgress(55, `55% Retrying full audio (${modelShortName})...`);
+      mappedWords = await executeWhisperPass(null, "novad");
     }
-
-    await runAsyncProcess(whisperBin, whisperArgs, {
-      env: childEnv,
-      job,
-      onProgress: (pct) => {
-        const mapped = 50 + Math.round((pct / 100) * 40);
-        if (onProgress) onProgress(mapped, `${mapped}% Whisper AI (${modelShortName} • ${pct}%)...`);
-      }
-    });
 
     if (job.cancelled) throw new Error("Transcription cancelled by user.");
-    if (onProgress) onProgress(90, "90% Parsing tokens & mapping timeline...");
-
-    const whisperJson = JSON.parse(fs.readFileSync(`${jsonOutPrefix}.json`, "utf8"));
-    const rawTokens = [];
-    if (Array.isArray(whisperJson.transcription)) {
-      for (const seg of whisperJson.transcription) {
-        if (Array.isArray(seg.tokens) && seg.tokens.length > 0) {
-          rawTokens.push(...seg.tokens);
-        } else if (seg.text && seg.offsets) {
-          const segText = seg.text.trim();
-          const wordsInSeg = segText.split(/\s+/).filter(Boolean);
-          if (wordsInSeg.length > 1) {
-            const segStart = seg.offsets.from;
-            const segEnd = seg.offsets.to;
-            const segDur = Math.max(100, segEnd - segStart);
-            const totalChars = wordsInSeg.reduce((sum, w) => sum + w.length, 0);
-            let curFrom = segStart;
-            for (let wi = 0; wi < wordsInSeg.length; wi++) {
-              const wStr = wordsInSeg[wi];
-              const frac = totalChars > 0 ? (wStr.length / totalChars) : (1 / wordsInSeg.length);
-              const wDur = segDur * frac;
-              const curTo = (wi === wordsInSeg.length - 1) ? segEnd : Math.round(curFrom + wDur);
-              rawTokens.push({ text: " " + wStr, offsets: { from: curFrom, to: curTo } });
-              curFrom = curTo;
-            }
-          } else {
-            rawTokens.push({ text: seg.text, offsets: seg.offsets });
-          }
-        }
-      }
-    }
-
-    const reconstructed = reconstructFullWords(rawTokens.length > 0 ? rawTokens : (whisperJson.transcription || []));
-    const singleTokens = [];
-    for (const item of reconstructed) {
-      const trimmed = (item.text || "").trim();
-      const fromMs = (typeof item.from === "number") ? item.from : ((item.offsets && typeof item.offsets.from === "number") ? item.offsets.from : 0);
-      const toMs = (typeof item.to === "number") ? item.to : ((item.offsets && typeof item.offsets.to === "number") ? item.offsets.to : fromMs + 200);
-      if (/\s+/.test(trimmed)) {
-        const parts = splitWordAtSpaces({ text: trimmed, start: fromMs / 1000, end: toMs / 1000 });
-        parts.forEach((p) => {
-          singleTokens.push({ text: p.text, from: Math.round(p.start * 1000), to: Math.round(p.end * 1000) });
-        });
-      } else {
-        singleTokens.push({ text: trimmed, from: fromMs, to: toMs });
-      }
-    }
-
-    const mappedWords = [];
-    singleTokens.forEach((token) => {
-      const cleanWord = token.text.trim();
-      const mapped = mapMasterToTimeline(zones, token.from / 1000, token.to / 1000);
-      if (!mapped) return;
-      if (cleanWord.length > 0 && mapped.end > mapped.start) {
-        mappedWords.push({
-          text: cleanWord,
-          start: mapped.start,
-          end: Math.max(mapped.end, mapped.start + 0.16),
-          isKeyword: autoDetectKeyword(cleanWord),
-          forceBreak: /[.?!]$/.test(cleanWord)
-        });
-      }
-    });
+    if (onProgress) onProgress(90, "90% Finalizing timeline timestamps...");
 
     return { words: mappedWords, modelShortName, job };
   } catch (err) {
@@ -410,5 +452,7 @@ async function runTranscriptionPipeline({
 
 module.exports = {
   mergeClipWindows,
+  buildWhisperArgs,
+  mapWhisperJsonToWords,
   runTranscriptionPipeline
 };

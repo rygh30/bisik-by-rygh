@@ -50,6 +50,12 @@
       <label for="rangeSelected">Selected Clips</label>
     </div>
 
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+      <label class="toggle-pill" title="Use Silero VAD noise gate before transcription (best for quiet dry voiceovers; keep off for music, singing, or background audio)">
+        <input type="checkbox" id="chkUseVad" /> Voice Filter (VAD)
+      </label>
+    </div>
+
     <div class="grid-golden">
       <button class="btn-primary" id="btnTranscribe">Transcribe Audio</button>
       <div class="grid-3">

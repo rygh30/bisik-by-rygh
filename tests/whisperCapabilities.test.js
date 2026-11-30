@@ -9,6 +9,10 @@ const {
   findAvailableWhisperModel,
   formatHumanError
 } = require("../client/main.js");
+const {
+  buildWhisperArgs,
+  mapWhisperJsonToWords
+} = require("../client/services/transcribePipeline.js");
 
 describe("Whisper Capabilities Probing & Flag Detection", () => {
   test("probeWhisperCapabilities returns valid object with required flags", () => {
@@ -56,6 +60,64 @@ describe("Whisper Capabilities Probing & Flag Detection", () => {
     const fileMsg = formatHumanError(new Error("ENOENT: no such file or directory, open '/tmp/audio.wav'"));
     assert.ok(!fileMsg.includes("Whisper"), `Generic ENOENT must not claim Whisper missing: ${fileMsg}`);
     assert.ok(fileMsg.toLowerCase().includes("not found"));
+  });
+
+  test("buildWhisperArgs omits Silero VAD unless vadModelPath is explicitly passed", () => {
+    const caps = {
+      supportsOutputJsonFull: true,
+      supportsSplitOnWord: true,
+      supportsMaxLen: true,
+      supportsNoPrints: true,
+      supportsPrintProgress: true,
+      supportsMaxContext: true,
+      supportsEntropyThold: true,
+      supportsLogprobThold: true,
+      supportsSuppressNst: true,
+      supportsFlashAttn: true,
+      supportsVad: true
+    };
+    const defaultArgs = buildWhisperArgs({
+      threadCount: 4,
+      modelPath: "/models/ggml-large-v3-turbo.bin",
+      wavPath: "/tmp/master.wav",
+      lang: "auto",
+      jsonOutPrefix: "/tmp/out",
+      caps
+    });
+    assert.ok(!defaultArgs.includes("--vad"), "Default full-spectrum args must not force --vad");
+    assert.ok(!defaultArgs.includes("-vm"));
+
+    const vadArgs = buildWhisperArgs({
+      threadCount: 4,
+      modelPath: "/models/ggml-large-v3-turbo.bin",
+      wavPath: "/tmp/master.wav",
+      lang: "auto",
+      jsonOutPrefix: "/tmp/out",
+      caps,
+      vadModelPath: "/models/ggml-silero-v5.1.2.bin"
+    });
+    assert.ok(vadArgs.includes("--vad"));
+    assert.ok(vadArgs.includes("-vm"));
+    assert.ok(vadArgs.includes("/models/ggml-silero-v5.1.2.bin"));
+  });
+
+  test("mapWhisperJsonToWords maps token offsets safely and returns [] when VAD skips all segments", () => {
+    const zones = [{ kind: "clip", masterStart: 0, masterEnd: 10, timelineStart: 0, timelineEnd: 10, speedRatio: 1.0 }];
+    assert.deepEqual(mapWhisperJsonToWords({ transcription: [] }, zones), []);
+
+    const words = mapWhisperJsonToWords({
+      transcription: [
+        {
+          tokens: [
+            { text: " Love,", offsets: { from: 700, to: 1500 } },
+            { text: " closer", offsets: { from: 1500, to: 2100 } }
+          ]
+        }
+      ]
+    }, zones);
+    assert.equal(words.length, 2);
+    assert.equal(words[0].text, "Love,");
+    assert.equal(words[1].text, "closer");
   });
 });
 
